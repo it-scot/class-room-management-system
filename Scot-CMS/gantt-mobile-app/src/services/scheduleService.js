@@ -1,17 +1,39 @@
 // src/services/scheduleService.js
-// Optimized real-time read-only schedule sync powered strictly by the SCOT Gantt API key.
-// Features:
-//  - 12s AbortController fetch timeouts (prevents hanging connections on flaky mobile networks)
-//  - Self-scheduling adaptive polling (5s active; pauses completely when backgrounded/hidden; exponential backoff on errors)
-//  - Stops retrying on 401/503 auth errors instead of hammering the server
-//  - Fingerprint deduplication so unchanged payloads skip unnecessary React re-renders
+// Direct Real-Time Firebase Firestore Streaming Engine for SCOT Live Schedule Mobile App.
+// Architecture:
+//  - Primary: Persistent WebSocket/gRPC Firestore `onSnapshot` listeners directly on
+//    `bookings`, `equipment_bookings`, and `room_readiness` (sub-second live push, delta-only reads).
+//  - Bounded Rolling Window: Streams from 7 days ago onward (automatic single-field `date` index)
+//    with on-demand historical date loading when staff browse older dates.
+//  - Direct Live Writes:
+//      • Mark Equipment Issued -> writes `{ issued, issuedAt }` directly to Firestore (<100ms sync)
+//        and triggers `/api/gantt/equipment/issue` for automated email to ishan.madhuranga@scot.lk & disitha@scot.lk.
+//      • Mark Room Opened & Ready -> writes directly to `room_readiness/{bookingId}` so all staff phones sync live.
+//  - Zero-Downtime Fallback: If Firestore rules aren't deployed yet (`permission-denied`),
+//    automatically falls back to adaptive Portal API polling without interrupting staff.
 
 import { AppState, Platform } from 'react-native';
+import { format, subDays } from 'date-fns';
+import {
+  collection,
+  doc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { db, isFirebaseConfigured, ensureSilentAuth } from './firebase';
 import { DEFAULT_BUILDINGS } from '../config/apiConfig';
 
 const FETCH_TIMEOUT_MS = 12000;
 const BASE_POLL_MS = 5000;
 const MAX_BACKOFF_MS = 30000;
+export const LIVE_WINDOW_PAST_DAYS = 7;
+
+export const getLiveWindowStartDate = () =>
+  format(subDays(new Date(), LIVE_WINDOW_PAST_DAYS), 'yyyy-MM-dd');
 
 export const normalizeUrl = (url) => String(url || '').trim().replace(/\/+$/, '');
 
@@ -32,6 +54,186 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = FETCH_TIMEOUT_MS)
     if (timer) clearTimeout(timer);
   }
 };
+
+// ─── Document Normalizers (matches portal schema 1:1) ───────────────────────
+
+const normalizeRoomDoc = (id, d = {}) => ({
+  id,
+  building: d.building || '',
+  room: d.room || '',
+  date: d.date || '',
+  startTime: d.startTime || '',
+  endTime: d.endTime || '',
+  seats: d.seats || '',
+  department: d.department || '',
+  bookedFor: d.bookedFor || d.inPersonLecturers || d.userEmail || '',
+  reason: d.reason || '',
+  specialRequirement: d.specialRequirement || '',
+  status: d.status || 'Approved',
+});
+
+const normalizeEquipmentDoc = (id, d = {}) => {
+  const items = Array.isArray(d.items) ? d.items : [];
+  const itemsSummary =
+    d.itemsSummary || items.map((i) => `${i.name} (x${i.quantity || 1})`).join(', ');
+  const totalQuantity =
+    d.totalQuantity || items.reduce((sum, i) => sum + Number(i.quantity || 1), 0) || 1;
+
+  return {
+    id,
+    items,
+    itemsSummary,
+    totalQuantity,
+    location: d.location || '',
+    date: d.date || '',
+    startTime: d.startTime || '',
+    endTime: d.endTime || '',
+    department: d.department || '',
+    bookedFor:
+      d.bookedFor ||
+      (Array.isArray(d.bookForEmails) ? d.bookForEmails.join(', ') : '') ||
+      d.userEmail ||
+      '',
+    reason: d.reason || '',
+    specialRequirement: d.specialRequirement || '',
+    status: d.status || 'Approved',
+    issued: Boolean(d.issued),
+    issuedAt: d.issuedAt || null,
+  };
+};
+
+const isActiveBooking = (b) => b.status !== 'Rejected' && b.status !== 'Cancelled';
+
+const sortByDateTime = (a, b) =>
+  `${a.date || ''} ${a.startTime || ''}`.localeCompare(`${b.date || ''} ${b.startTime || ''}`);
+
+// ─── Direct Firestore Past-Date On-Demand Loader ────────────────────────────
+
+export const fetchDateArchiveFromFirestore = async (dateStr) => {
+  if (!isFirebaseConfigured || !db || !dateStr) return null;
+  try {
+    await ensureSilentAuth();
+    const [roomsSnap, eqSnap, readySnap] = await Promise.all([
+      getDocs(query(collection(db, 'bookings'), where('date', '==', dateStr))),
+      getDocs(query(collection(db, 'equipment_bookings'), where('date', '==', dateStr))),
+      getDocs(query(collection(db, 'room_readiness'), where('date', '==', dateStr))).catch(() => null),
+    ]);
+
+    const bookings = roomsSnap.docs
+      .map((d) => normalizeRoomDoc(d.id, d.data()))
+      .filter(isActiveBooking)
+      .sort(sortByDateTime);
+
+    const equipmentBookings = eqSnap.docs
+      .map((d) => normalizeEquipmentDoc(d.id, d.data()))
+      .filter(isActiveBooking)
+      .sort(sortByDateTime);
+
+    const readyIds = [];
+    if (readySnap) {
+      readySnap.docs.forEach((d) => {
+        const data = d.data();
+        if (data?.ready) readyIds.push(data.bookingId || d.id);
+      });
+    }
+
+    return { bookings, equipmentBookings, readyIds };
+  } catch {
+    return null;
+  }
+};
+
+// ─── Direct Live Firestore Writes ───────────────────────────────────────────
+
+/**
+ * Syncs "Opened & Ready" classroom checklist directly to Firestore `room_readiness/{bookingId}`
+ * so every staff member's phone reflects room preparation in real time.
+ */
+export const setRoomReadyInFirestore = async (bookingId, dateStr, ready) => {
+  if (!isFirebaseConfigured || !db || !bookingId) return false;
+  try {
+    await ensureSilentAuth();
+    await setDoc(
+      doc(db, 'room_readiness', bookingId),
+      {
+        bookingId,
+        date: String(dateStr || ''),
+        ready: Boolean(ready),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn('[Firestore room_readiness] Local fallback:', err?.message || err);
+    return false;
+  }
+};
+
+/**
+ * Marks equipment as Issued:
+ *  1) Writes `{ issued: true, issuedAt }` directly to Firestore `equipment_bookings/{id}` (<100ms multi-device live push)
+ *  2) Calls backend `/api/gantt/equipment/issue` to send the automated email to ishan.madhuranga@scot.lk & disitha@scot.lk.
+ */
+export const markEquipmentAsIssued = async (baseUrl, apiKey, booking) => {
+  if (!booking?.id) throw new Error('Missing equipment booking ID');
+  const issuedAt = new Date().toISOString();
+  let firestoreUpdated = false;
+
+  // 1. Direct real-time Firestore update (sub-second live sync across all phones)
+  if (isFirebaseConfigured && db) {
+    try {
+      await ensureSilentAuth();
+      await updateDoc(doc(db, 'equipment_bookings', booking.id), {
+        issued: true,
+        issuedAt,
+      });
+      firestoreUpdated = true;
+    } catch (fsErr) {
+      console.warn('[Firestore Issue] Falling back to backend persistence:', fsErr?.message || fsErr);
+    }
+  }
+
+  // 2. Trigger automated email via backend (and persist if direct Firestore rule wasn't deployed yet)
+  const base = normalizeUrl(baseUrl);
+  const key = String(apiKey || '').trim();
+  if (base && key) {
+    const res = await fetchWithTimeout(
+      `${base}/api/gantt/equipment/issue`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': key,
+        },
+        body: JSON.stringify({ ...booking, issuedAt }),
+      },
+      15000
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      if (!firestoreUpdated) {
+        throw new Error(data.error || `Failed to mark equipment issued (${res.status})`);
+      }
+      return {
+        ok: true,
+        id: booking.id,
+        issued: true,
+        issuedAt,
+        emailWarning: data.error || `Email service responded ${res.status}`,
+      };
+    }
+    return { ...data, firestoreUpdated };
+  }
+
+  if (!firestoreUpdated) {
+    throw new Error('Could not mark equipment issued — database & portal server unavailable.');
+  }
+
+  return { ok: true, id: booking.id, issued: true, issuedAt, firestoreUpdated };
+};
+
+// ─── Portal API Fallback Helpers (Zero-Downtime Backup) ─────────────────────
 
 export const verifyGanttKey = async (baseUrl, apiKey) => {
   const base = normalizeUrl(baseUrl);
@@ -64,27 +266,6 @@ export const fetchGanttSchedule = async (baseUrl, apiKey) => {
   return res.json();
 };
 
-export const markEquipmentAsIssued = async (baseUrl, apiKey, booking) => {
-  const base = normalizeUrl(baseUrl);
-  const res = await fetchWithTimeout(
-    `${base}/api/gantt/equipment/issue`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': String(apiKey || '').trim(),
-      },
-      body: JSON.stringify(booking),
-    },
-    15000
-  );
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) {
-    throw new Error(data.error || `Failed to mark equipment issued (${res.status})`);
-  }
-  return data;
-};
-
 const computeSnapshotFingerprint = (bookings, equipmentBookings) => {
   const roomSig = (bookings || [])
     .map((b) => `${b.id}:${b.date}:${b.startTime}-${b.endTime}:${b.status}:${b.room}`)
@@ -102,14 +283,7 @@ const isAppForeground = () => {
   return AppState.currentState === 'active' || AppState.currentState == null;
 };
 
-/**
- * Starts optimized real-time sync with the portal:
- *  - Polls every 5s while foregrounded (pauses when hidden/backgrounded)
- *  - Exponential backoff on transient errors, stops polling on 401 auth errors
- *  - Deduplicates identical payloads to avoid wasted React renders
- * Returns { stop, refreshNow }.
- */
-export const startScheduleSync = (baseUrl, apiKey, callbacks) => {
+const startApiFallbackSync = (baseUrl, apiKey, callbacks) => {
   const base = normalizeUrl(baseUrl);
   const key = String(apiKey || '').trim();
 
@@ -134,9 +308,7 @@ export const startScheduleSync = (baseUrl, apiKey, callbacks) => {
       consecutiveErrors === 0
         ? BASE_POLL_MS
         : Math.min(BASE_POLL_MS * Math.pow(2, consecutiveErrors), MAX_BACKOFF_MS);
-    pollTimer = setTimeout(() => {
-      syncOnce(false);
-    }, delay);
+    pollTimer = setTimeout(() => syncOnce(false), delay);
   };
 
   const syncOnce = async (forceEmit = false) => {
@@ -155,10 +327,11 @@ export const startScheduleSync = (baseUrl, apiKey, callbacks) => {
       const equipmentBookings = data.equipmentBookings || [];
       const fingerprint = computeSnapshotFingerprint(bookings, equipmentBookings);
 
-      callbacks.onStatus?.('live');
+      callbacks.onStatus?.('api-live');
       if (forceEmit || fingerprint !== lastFingerprint) {
         lastFingerprint = fingerprint;
         callbacks.onSnapshot?.({
+          mode: 'api-fallback',
           buildings: data.buildings || DEFAULT_BUILDINGS,
           bookings,
           equipmentBookings,
@@ -170,9 +343,7 @@ export const startScheduleSync = (baseUrl, apiKey, callbacks) => {
     } catch (err) {
       if (!active) return;
       consecutiveErrors += 1;
-      if (err?.status === 401) {
-        authFailed = true;
-      }
+      if (err?.status === 401) authFailed = true;
       callbacks.onStatus?.('reconnecting');
       callbacks.onError?.(err.message || 'Unable to connect to portal server', err.status);
     } finally {
@@ -181,26 +352,18 @@ export const startScheduleSync = (baseUrl, apiKey, callbacks) => {
     }
   };
 
-  // Initial sync
   syncOnce(true);
 
-  // Pause when backgrounded; sync immediately when returning to foreground
   const appStateSub = AppState.addEventListener('change', (state) => {
     if (!active) return;
-    if (state === 'active') {
-      syncOnce(false);
-    } else {
-      clearScheduled();
-    }
+    if (state === 'active') syncOnce(false);
+    else clearScheduled();
   });
 
   const handleVisibility = () => {
     if (!active || typeof document === 'undefined') return;
-    if (document.visibilityState === 'visible') {
-      syncOnce(false);
-    } else {
-      clearScheduled();
-    }
+    if (document.visibilityState === 'visible') syncOnce(false);
+    else clearScheduled();
   };
   if (Platform.OS === 'web' && typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibility);
@@ -218,3 +381,233 @@ export const startScheduleSync = (baseUrl, apiKey, callbacks) => {
     },
   };
 };
+
+// ─── Primary Direct Real-Time Firestore Sync Engine ─────────────────────────
+
+/**
+ * Connects directly to Firebase Firestore using persistent WebSocket `onSnapshot` listeners
+ * for instant (<150ms) push updates on:
+ *   1) `bookings` (classrooms)
+ *   2) `equipment_bookings` (equipment reservations + issued status)
+ *   3) `room_readiness` (live shared "Opened & Ready" checklist across all staff phones)
+ *
+ * Automatically falls back to the Portal API if Firestore rules aren't deployed yet.
+ * Returns { stop, refreshNow, getMode }.
+ */
+export const startLiveDatabaseSync = (fallbackPortalUrl, fallbackApiKey, callbacks) => {
+  if (!isFirebaseConfigured || !db) {
+    if (fallbackPortalUrl && fallbackApiKey) {
+      const apiCtrl = startApiFallbackSync(fallbackPortalUrl, fallbackApiKey, callbacks);
+      return { ...apiCtrl, getMode: () => 'api-fallback' };
+    }
+    callbacks.onStatus?.('preview');
+    return { stop: () => {}, refreshNow: async () => {}, getMode: () => 'preview' };
+  }
+
+  let active = true;
+  let currentMode = 'firestore';
+  let unsubRooms = null;
+  let unsubEq = null;
+  let unsubReady = null;
+  let fallbackCtrl = null;
+
+  let roomsInit = false;
+  let eqInit = false;
+  let latestRooms = [];
+  let latestEq = [];
+  const windowStart = getLiveWindowStartDate();
+
+  const stopFirestoreListeners = () => {
+    if (unsubRooms) { unsubRooms(); unsubRooms = null; }
+    if (unsubEq) { unsubEq(); unsubEq = null; }
+    if (unsubReady) { unsubReady(); unsubReady = null; }
+  };
+
+  const activateFallback = (reason) => {
+    if (!active || fallbackCtrl) return;
+    stopFirestoreListeners();
+    if (fallbackPortalUrl && fallbackApiKey) {
+      currentMode = 'api-fallback';
+      callbacks.onModeChange?.('api-fallback', reason);
+      fallbackCtrl = startApiFallbackSync(fallbackPortalUrl, fallbackApiKey, callbacks);
+    } else {
+      callbacks.onStatus?.('reconnecting');
+      callbacks.onError?.(reason || 'Firestore connection failed.');
+    }
+  };
+
+  const emitCombinedSnapshot = (fromCache = false) => {
+    callbacks.onStatus?.(fromCache ? 'firestore-cached' : 'firestore-live');
+    callbacks.onSnapshot?.({
+      mode: 'firestore',
+      fromCache,
+      buildings: DEFAULT_BUILDINGS,
+      bookings: latestRooms,
+      equipmentBookings: latestEq,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const attachStreams = async () => {
+    await ensureSilentAuth();
+    if (!active) return;
+
+    // 1. Live Classroom Bookings Stream (rolling window from 7 days ago onward)
+    const roomsQuery = query(
+      collection(db, 'bookings'),
+      where('date', '>=', windowStart)
+    );
+    unsubRooms = onSnapshot(
+      roomsQuery,
+      { includeMetadataChanges: false },
+      (snap) => {
+        if (!active) return;
+
+        const nextRooms = snap.docs
+          .map((d) => normalizeRoomDoc(d.id, d.data()))
+          .filter(isActiveBooking)
+          .sort(sortByDateTime);
+
+        if (roomsInit) {
+          snap.docChanges().forEach((change) => {
+            const docObj = normalizeRoomDoc(change.doc.id, change.doc.data());
+            if (change.type === 'added' && isActiveBooking(docObj)) {
+              callbacks.onRoomEvent?.({ type: 'added', booking: docObj });
+            } else if (change.type === 'removed' || (change.type === 'modified' && !isActiveBooking(docObj))) {
+              callbacks.onRoomEvent?.({ type: 'cancelled', booking: docObj });
+            } else if (change.type === 'modified' && isActiveBooking(docObj)) {
+              callbacks.onRoomEvent?.({ type: 'modified', booking: docObj });
+            }
+          });
+        }
+        roomsInit = true;
+        latestRooms = nextRooms;
+        currentMode = 'firestore';
+        callbacks.onModeChange?.('firestore', '');
+        emitCombinedSnapshot(snap.metadata.fromCache);
+      },
+      (err) => {
+        if (!active) return;
+        console.warn('[Firestore bookings stream]', err?.code, err?.message);
+        if (err?.code === 'permission-denied') {
+          activateFallback('Deploy updated Firestore rules to enable <150ms direct DB push. Using Portal API backup.');
+        } else {
+          callbacks.onStatus?.('reconnecting');
+          callbacks.onError?.(err?.message || 'Live database stream interrupted. Reconnecting…');
+        }
+      }
+    );
+
+    // 2. Live Equipment Bookings Stream (rolling window from 7 days ago onward)
+    const eqQuery = query(
+      collection(db, 'equipment_bookings'),
+      where('date', '>=', windowStart)
+    );
+    unsubEq = onSnapshot(
+      eqQuery,
+      { includeMetadataChanges: false },
+      (snap) => {
+        if (!active) return;
+
+        const nextEq = snap.docs
+          .map((d) => normalizeEquipmentDoc(d.id, d.data()))
+          .filter(isActiveBooking)
+          .sort(sortByDateTime);
+
+        if (eqInit) {
+          snap.docChanges().forEach((change) => {
+            const docObj = normalizeEquipmentDoc(change.doc.id, change.doc.data());
+            if (change.type === 'added' && isActiveBooking(docObj)) {
+              callbacks.onEquipmentEvent?.({ type: 'added', booking: docObj });
+            } else if (change.type === 'modified' && docObj.issued) {
+              callbacks.onEquipmentEvent?.({ type: 'issued', booking: docObj });
+            } else if (change.type === 'removed' || (change.type === 'modified' && !isActiveBooking(docObj))) {
+              callbacks.onEquipmentEvent?.({ type: 'cancelled', booking: docObj });
+            }
+          });
+        }
+        eqInit = true;
+        latestEq = nextEq;
+        if (currentMode === 'firestore') {
+          emitCombinedSnapshot(snap.metadata.fromCache);
+        }
+      },
+      (err) => {
+        if (!active) return;
+        console.warn('[Firestore equipment stream]', err?.code, err?.message);
+        if (err?.code === 'permission-denied') {
+          activateFallback('Deploy updated Firestore rules to enable <150ms direct DB push. Using Portal API backup.');
+        }
+      }
+    );
+
+    // 3. Live Shared Room Readiness Checklist (multi-device "Opened & Ready" sync)
+    const readyQuery = query(
+      collection(db, 'room_readiness'),
+      where('date', '>=', windowStart)
+    );
+    unsubReady = onSnapshot(
+      readyQuery,
+      (snap) => {
+        if (!active) return;
+        const byDate = {};
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          if (data?.ready && data?.date) {
+            if (!byDate[data.date]) byDate[data.date] = [];
+            byDate[data.date].push(data.bookingId || d.id);
+          }
+        });
+        callbacks.onReadinessSync?.(byDate);
+      },
+      () => {
+        // Non-critical: silently keep local AsyncStorage checklist if collection rules aren't deployed yet
+      }
+    );
+  };
+
+  attachStreams();
+
+  const refreshNow = async () => {
+    if (!active) return;
+    if (fallbackCtrl) {
+      await fallbackCtrl.refreshNow();
+      return;
+    }
+    try {
+      await ensureSilentAuth();
+      const [roomsSnap, eqSnap] = await Promise.all([
+        getDocs(query(collection(db, 'bookings'), where('date', '>=', windowStart))),
+        getDocs(query(collection(db, 'equipment_bookings'), where('date', '>=', windowStart))),
+      ]);
+      if (!active) return;
+      latestRooms = roomsSnap.docs
+        .map((d) => normalizeRoomDoc(d.id, d.data()))
+        .filter(isActiveBooking)
+        .sort(sortByDateTime);
+      latestEq = eqSnap.docs
+        .map((d) => normalizeEquipmentDoc(d.id, d.data()))
+        .filter(isActiveBooking)
+        .sort(sortByDateTime);
+      emitCombinedSnapshot(false);
+    } catch (err) {
+      callbacks.onError?.(err?.message || 'Refresh failed');
+    }
+  };
+
+  return {
+    refreshNow,
+    getMode: () => currentMode,
+    stop: () => {
+      active = false;
+      stopFirestoreListeners();
+      if (fallbackCtrl) {
+        fallbackCtrl.stop();
+        fallbackCtrl = null;
+      }
+    },
+  };
+};
+
+// Backward-compatible export alias
+export const startScheduleSync = startLiveDatabaseSync;

@@ -1,6 +1,7 @@
 // App.js
-// SCOT Live Schedule — Zero-Login React Native Mobile App
-// Opens directly into Gantt Chart, Table & Cards, Equipment List, Downloads, and Real-Time Notifications.
+// SCOT Live Schedule — Simple, Ultra-Friendly Mobile App for Campus Staff
+// Zero login screens. Direct real-time Firebase Firestore sync (<150ms).
+// Opens straight into easy-to-read Rooms cards, smooth Visual Timeline, and Equipment handover checklist.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -12,20 +13,28 @@ import {
   StyleSheet,
   Platform,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { format, addDays, parseISO } from 'date-fns';
+import { format, addDays, subDays, parseISO } from 'date-fns';
 
-import { COLORS } from './src/theme/colors';
+import { COLORS, formatTimeRange12h, shortenBuilding } from './src/theme/colors';
 import {
   DEFAULT_PORTAL_URL,
   DEFAULT_GANTT_API_KEY,
   DEFAULT_BUILDINGS,
   buildPreviewData,
 } from './src/config/apiConfig';
-import { startScheduleSync, markEquipmentAsIssued } from './src/services/scheduleService';
+import {
+  startLiveDatabaseSync,
+  markEquipmentAsIssued,
+  setRoomReadyInFirestore,
+  fetchDateArchiveFromFirestore,
+  getLiveWindowStartDate,
+} from './src/services/scheduleService';
+import { isFirebaseConfigured } from './src/services/firebase';
 import {
   requestAlertPermission,
   sendLocalNotification,
@@ -38,7 +47,7 @@ import {
   BookingDetailModal,
   DownloadsModal,
   NotificationsModal,
-  ApiKeySettingsModal,
+  LiveDatabaseModal,
 } from './src/components/BottomSheets';
 
 const STORAGE_API_KEY = 'scot_rn_api_config';
@@ -58,12 +67,18 @@ const parseBookingDateTime = (dateStr, timeStr) => {
 };
 
 const formatCountdown = (mins) => {
-  if (mins <= 0) return 'Required now';
+  if (mins <= 0) return 'Needed now';
   const h = Math.floor(mins / 60);
   const m = mins % 60;
-  if (h === 0) return `Starts in ${m}m`;
-  if (m === 0) return `Starts in ${h}h`;
-  return `Starts in ${h}h ${m}m`;
+  if (h === 0) return `In ${m} min`;
+  if (m === 0) return `In ${h} hr`;
+  return `In ${h}h ${m}m`;
+};
+
+const toMinutes = (t) => {
+  if (!t || typeof t !== 'string') return 0;
+  const [h, m] = t.split(':').map(Number);
+  return (isNaN(h) ? 0 : h) * 60 + (isNaN(m) ? 0 : m);
 };
 
 class AppErrorBoundary extends React.Component {
@@ -83,20 +98,46 @@ class AppErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <SafeAreaView style={{ flex: 1, backgroundColor: COLORS.bg, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <View style={{ backgroundColor: COLORS.surface, borderRadius: 20, borderWidth: 1, borderColor: COLORS.border, padding: 22, maxWidth: 360, width: '100%', gap: 10, alignItems: 'center' }}>
-            <Ionicons name="warning-outline" size={32} color={COLORS.amber} />
-            <Text style={{ color: '#fff', fontSize: 16, fontWeight: '800', textAlign: 'center' }}>
-              Schedule View Interrupted
+        <SafeAreaView
+          style={{
+            flex: 1,
+            backgroundColor: COLORS.bg,
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: COLORS.surface,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: COLORS.border,
+              padding: 24,
+              maxWidth: 360,
+              width: '100%',
+              gap: 12,
+              alignItems: 'center',
+            }}
+          >
+            <Ionicons name="warning-outline" size={36} color={COLORS.amber} />
+            <Text style={{ color: '#fff', fontSize: 18, fontWeight: '800', textAlign: 'center' }}>
+              Something went wrong
             </Text>
-            <Text style={{ color: COLORS.textSecondary, fontSize: 12, textAlign: 'center' }}>
+            <Text style={{ color: COLORS.textSecondary, fontSize: 13.5, textAlign: 'center' }}>
               {this.state.message}
             </Text>
             <TouchableOpacity
               onPress={() => this.setState({ hasError: false, message: '' })}
-              style={{ backgroundColor: COLORS.primaryDark, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12, marginTop: 4 }}
+              style={{
+                backgroundColor: COLORS.primaryDark,
+                paddingHorizontal: 22,
+                paddingVertical: 12,
+                borderRadius: 14,
+                marginTop: 4,
+              }}
             >
-              <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>Reload Schedule</Text>
+              <Text style={{ color: '#fff', fontSize: 14, fontWeight: '800' }}>Reload App</Text>
             </TouchableOpacity>
           </View>
         </SafeAreaView>
@@ -111,23 +152,29 @@ function ScotMobileApp() {
   const [apiKey, setApiKey] = useState(DEFAULT_GANTT_API_KEY);
   const [configLoaded, setConfigLoaded] = useState(false);
 
+  const hasLiveSource = isFirebaseConfigured || Boolean(DEFAULT_GANTT_API_KEY);
   const [buildings, setBuildings] = useState(DEFAULT_BUILDINGS);
   const [bookings, setBookings] = useState(() =>
-    DEFAULT_GANTT_API_KEY ? [] : buildPreviewData(getTodayStr()).bookings
+    hasLiveSource ? [] : buildPreviewData(getTodayStr()).bookings
   );
   const [equipmentBookings, setEquipmentBookings] = useState(() =>
-    DEFAULT_GANTT_API_KEY ? [] : buildPreviewData(getTodayStr()).equipmentBookings
+    hasLiveSource ? [] : buildPreviewData(getTodayStr()).equipmentBookings
   );
-  const [syncStatus, setSyncStatus] = useState(DEFAULT_GANTT_API_KEY ? 'connecting' : 'preview');
+  const [syncStatus, setSyncStatus] = useState(hasLiveSource ? 'connecting' : 'preview');
+  const [connectionMode, setConnectionMode] = useState(
+    isFirebaseConfigured ? 'firestore' : 'api-fallback'
+  );
+  const [reconnectSeq, setReconnectSeq] = useState(0);
 
-  const [activeTab, setActiveTab] = useState('gantt'); // 'gantt' | 'table' | 'equipment'
+  // Open straight into simple, readable Rooms view by default!
+  const [activeTab, setActiveTab] = useState('rooms'); // 'rooms' | 'timeline' | 'equipment'
   const [selectedDate, setSelectedDate] = useState(getTodayStr);
   const [now, setNow] = useState(() => new Date());
 
   const [selectedBooking, setSelectedBooking] = useState(null);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
 
   const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [alertFeed, setAlertFeed] = useState([]);
@@ -143,6 +190,7 @@ function ScotMobileApp() {
 
   const knownRoomsMapRef = useRef(null);
   const knownEqMapRef = useRef(null);
+  const loadedArchiveDatesRef = useRef(new Set());
   const notifiedRemindersRef = useRef(new Set());
   const alertsEnabledRef = useRef(alertsEnabled);
   const syncControllerRef = useRef(null);
@@ -152,7 +200,7 @@ function ScotMobileApp() {
     alertsEnabledRef.current = alertsEnabled;
   }, [alertsEnabled]);
 
-  // Load persisted optional API key & local staff checklists on launch (no login gate!)
+  // Load saved local cache on launch (zero login required)
   useEffect(() => {
     (async () => {
       try {
@@ -164,7 +212,6 @@ function ScotMobileApp() {
         ]);
         if (savedApi) {
           const parsed = JSON.parse(savedApi);
-          // Only override .env if the user explicitly saved a non-localhost live URL + key
           const isStaleLocalhost =
             parsed.portalUrl?.includes('localhost') && !DEFAULT_PORTAL_URL.includes('localhost');
           if (parsed.apiKey && parsed.portalUrl && !isStaleLocalhost) {
@@ -180,13 +227,15 @@ function ScotMobileApp() {
             notifiedRemindersRef.current = new Set(parsedN.ids);
           }
         }
-      } catch { /* ignore */ } finally {
+      } catch {
+        /* ignore */
+      } finally {
         setConfigLoaded(true);
       }
     })();
   }, []);
 
-  // Clock refresh every 15s so live NOW line & "Synced Xs ago" stay fresh; cleanup toast timer on unmount
+  // Clock refresh every 15s + unmount timer cleanup
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 15000);
     return () => {
@@ -202,7 +251,7 @@ function ScotMobileApp() {
       body,
       targetDate,
       targetTab,
-      time: format(new Date(), 'hh:mm:ss a'),
+      time: format(new Date(), 'h:mm a'),
     };
     setAlertFeed((prev) => [entry, ...prev].slice(0, 30));
     setUnreadCount((c) => c + 1);
@@ -215,11 +264,11 @@ function ScotMobileApp() {
     }
   };
 
-  // Real-time API-key sync when API key is configured
+  // Direct Real-Time Firebase Firestore Sync (with automatic Portal API fallback)
   useEffect(() => {
     if (!configLoaded) return;
 
-    if (!apiKey) {
+    if (!isFirebaseConfigured && !apiKey) {
       const sample = buildPreviewData(getTodayStr());
       setBookings(sample.bookings);
       setEquipmentBookings(sample.equipmentBookings);
@@ -229,37 +278,32 @@ function ScotMobileApp() {
 
     knownRoomsMapRef.current = null;
     knownEqMapRef.current = null;
+    loadedArchiveDatesRef.current.clear();
     setSyncStatus('connecting');
     setSyncError('');
 
-    const handleRooms = (nextRooms, nextBuildings) => {
-      if (nextBuildings) setBuildings(nextBuildings);
-      setBookings(nextRooms);
-
+    const handleRoomsFallbackDiff = (nextRooms) => {
       const prevMap = knownRoomsMapRef.current;
       const nextMap = new Map(nextRooms.map((b) => [b.id, b]));
       if (prevMap !== null) {
-        // Newly added bookings
         nextRooms
           .filter((b) => !prevMap.has(b.id))
           .forEach((b) => {
-            const bShort = (b.building || '').replace(/ \(.+\)/, '').trim();
             recordAlert(
-              `New Room Booking: ${b.room}`,
-              `${bShort} · ${b.date} (${b.startTime}–${b.endTime}) · ${b.department || b.reason}`,
+              `New Booking: ${b.room}`,
+              `${shortenBuilding(b.building)} · ${formatTimeRange12h(b.startTime, b.endTime)}`,
               b.date,
-              'gantt'
+              'rooms'
             );
           });
 
-        // Cancelled / removed bookings
         for (const [oldId, oldB] of prevMap.entries()) {
           if (!nextMap.has(oldId)) {
             recordAlert(
-              `Booking Cancelled: ${oldB.room}`,
-              `${oldB.date} (${oldB.startTime}–${oldB.endTime}) was removed or cancelled.`,
+              `Cancelled: ${oldB.room}`,
+              `${formatTimeRange12h(oldB.startTime, oldB.endTime)} was cancelled.`,
               oldB.date,
-              'gantt'
+              'rooms'
             );
           }
         }
@@ -267,9 +311,7 @@ function ScotMobileApp() {
       knownRoomsMapRef.current = nextMap;
     };
 
-    const handleEq = (nextEq) => {
-      setEquipmentBookings(nextEq);
-
+    const handleEqFallbackDiff = (nextEq) => {
       const prevMap = knownEqMapRef.current;
       const nextMap = new Map(nextEq.map((e) => [e.id, e]));
       if (prevMap !== null) {
@@ -278,7 +320,7 @@ function ScotMobileApp() {
           .forEach((e) => {
             recordAlert(
               'New Equipment Request',
-              `${e.itemsSummary || 'Equipment'} · ${e.date} (${e.startTime}–${e.endTime}) · ${e.location || 'Campus'}`,
+              `${e.itemsSummary || 'Equipment'} · ${e.location || 'Campus'}`,
               e.date,
               'equipment'
             );
@@ -287,23 +329,93 @@ function ScotMobileApp() {
       knownEqMapRef.current = nextMap;
     };
 
-    const controller = startScheduleSync(portalUrl, apiKey, {
+    const controller = startLiveDatabaseSync(portalUrl, apiKey, {
       onStatus: (st) => setSyncStatus(st),
+      onModeChange: (mode, reason) => {
+        setConnectionMode(mode);
+        if (reason) setSyncError('');
+      },
       onHeartbeat: () => {
         setSyncError('');
         setLastSyncedAt(new Date());
         setRefreshing(false);
       },
-      onSnapshot: ({ buildings: blds, bookings: rms, equipmentBookings: eqs }) => {
-        setSyncError('');
+      onSnapshot: ({ mode, buildings: blds, bookings: rms, equipmentBookings: eqs }) => {
+        if (blds) setBuildings(blds);
         setLastSyncedAt(new Date());
         setRefreshing(false);
-        handleRooms(rms, blds);
-        handleEq(eqs);
+        setSyncError('');
+        if (mode === 'firestore') {
+          const winStart = getLiveWindowStartDate();
+          setBookings((prev) => {
+            const archived = prev.filter((b) => b.date && b.date < winStart);
+            return archived.length > 0 ? [...archived, ...rms] : rms;
+          });
+          setEquipmentBookings((prev) => {
+            const archived = prev.filter((e) => e.date && e.date < winStart);
+            return archived.length > 0 ? [...archived, ...eqs] : eqs;
+          });
+        } else {
+          setBookings(rms);
+          setEquipmentBookings(eqs);
+          handleRoomsFallbackDiff(rms);
+          handleEqFallbackDiff(eqs);
+        }
+      },
+      onRoomEvent: ({ type, booking: b }) => {
+        const bShort = shortenBuilding(b.building);
+        if (type === 'added') {
+          recordAlert(
+            `New Booking: ${b.room}`,
+            `${bShort} · ${formatTimeRange12h(b.startTime, b.endTime)}`,
+            b.date,
+            'rooms'
+          );
+        } else if (type === 'cancelled') {
+          recordAlert(
+            `Cancelled: ${b.room}`,
+            `${formatTimeRange12h(b.startTime, b.endTime)} was cancelled.`,
+            b.date,
+            'rooms'
+          );
+        } else if (type === 'modified') {
+          recordAlert(
+            `Updated: ${b.room}`,
+            `${bShort} · ${formatTimeRange12h(b.startTime, b.endTime)}`,
+            b.date,
+            'rooms'
+          );
+        }
+      },
+      onEquipmentEvent: ({ type, booking: e }) => {
+        if (type === 'added') {
+          recordAlert(
+            'New Equipment Request',
+            `${e.itemsSummary || 'Equipment'} · ${e.location || 'Campus'}`,
+            e.date,
+            'equipment'
+          );
+        } else if (type === 'issued') {
+          setReadyEqIds((prev) => (prev.includes(e.id) ? prev : [...prev, e.id]));
+        } else if (type === 'cancelled') {
+          recordAlert(
+            'Equipment Request Cancelled',
+            `${e.itemsSummary || 'Equipment'} (${e.date})`,
+            e.date,
+            'equipment'
+          );
+        }
+      },
+      onReadinessSync: (liveByDate) => {
+        setReadyRoomsByDate((prev) => {
+          const merged = { ...prev, ...liveByDate };
+          AsyncStorage.setItem(STORAGE_READY_ROOMS, JSON.stringify(merged)).catch(() => {});
+          return merged;
+        });
       },
       onError: (msg) => {
         setRefreshing(false);
-        setSyncError(msg || 'Connection interrupted. Retrying…');
+        setSyncError(msg || 'Connection paused. Pull down to retry.');
       },
     });
     syncControllerRef.current = controller;
@@ -312,7 +424,35 @@ function ScotMobileApp() {
       controller.stop();
       syncControllerRef.current = null;
     };
-  }, [configLoaded, portalUrl, apiKey]);
+  }, [configLoaded, portalUrl, apiKey, reconnectSeq]);
+
+  // On-demand past-date archive loader when browsing older dates
+  useEffect(() => {
+    if (!configLoaded || connectionMode !== 'firestore') return;
+    const winStart = getLiveWindowStartDate();
+    if (selectedDate >= winStart || loadedArchiveDatesRef.current.has(selectedDate)) return;
+
+    loadedArchiveDatesRef.current.add(selectedDate);
+    let cancelled = false;
+    fetchDateArchiveFromFirestore(selectedDate).then((arch) => {
+      if (cancelled || !arch) return;
+      if (arch.bookings.length > 0) {
+        setBookings((prev) => [...prev.filter((b) => b.date !== selectedDate), ...arch.bookings]);
+      }
+      if (arch.equipmentBookings.length > 0) {
+        setEquipmentBookings((prev) => [
+          ...prev.filter((e) => e.date !== selectedDate),
+          ...arch.equipmentBookings,
+        ]);
+      }
+      if (arch.readyIds.length > 0) {
+        setReadyRoomsByDate((prev) => ({ ...prev, [selectedDate]: arch.readyIds }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [configLoaded, connectionMode, selectedDate]);
 
   const handleManualRefresh = async () => {
     if (!syncControllerRef.current) return;
@@ -330,17 +470,22 @@ function ScotMobileApp() {
         STORAGE_API_KEY,
         JSON.stringify({ portalUrl: nextUrl, apiKey: nextKey })
       );
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   };
 
   const toggleReadyRoom = async (id) => {
+    let nextIsReady = false;
     setReadyRoomsByDate((prev) => {
       const dayList = prev[selectedDate] || [];
-      const nextDay = dayList.includes(id) ? dayList.filter((x) => x !== id) : [...dayList, id];
+      nextIsReady = !dayList.includes(id);
+      const nextDay = nextIsReady ? [...dayList, id] : dayList.filter((x) => x !== id);
       const nextAll = { ...prev, [selectedDate]: nextDay };
       AsyncStorage.setItem(STORAGE_READY_ROOMS, JSON.stringify(nextAll)).catch(() => {});
       return nextAll;
     });
+    setRoomReadyInFirestore(id, selectedDate, nextIsReady);
   };
 
   const handleMarkEquipmentIssued = async (booking) => {
@@ -349,15 +494,12 @@ function ScotMobileApp() {
 
     setIssuingIds((prev) => ({ ...prev, [booking.id]: true }));
     try {
-      if (apiKey && portalUrl) {
-        await markEquipmentAsIssued(portalUrl, apiKey, booking);
-      }
+      const result = await markEquipmentAsIssued(portalUrl, apiKey, booking);
 
-      // Update local state & persistence immediately
       setEquipmentBookings((prev) =>
         prev.map((item) =>
           item.id === booking.id
-            ? { ...item, issued: true, issuedAt: new Date().toISOString() }
+            ? { ...item, issued: true, issuedAt: result?.issuedAt || new Date().toISOString() }
             : item
         )
       );
@@ -371,15 +513,15 @@ function ScotMobileApp() {
       const toastEntry = {
         id: `issued-${booking.id}-${Date.now()}`,
         title: `Issued: ${itemsLabel}`,
-        body: 'Confirmation email sent to ishan.madhuranga@scot.lk & disitha@scot.lk',
-        time: format(new Date(), 'hh:mm:ss a'),
+        body: 'Done! Confirmation email sent automatically.',
+        time: format(new Date(), 'h:mm a'),
       };
       setLiveToast(toastEntry);
       setAlertFeed((prev) => [toastEntry, ...prev].slice(0, 30));
       clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = setTimeout(() => setLiveToast(null), 7000);
+      toastTimerRef.current = setTimeout(() => setLiveToast(null), 6000);
     } catch (err) {
-      setSyncError(err.message || 'Could not send issued email. Please retry.');
+      setSyncError(err.message || 'Could not save right now. Please tap again.');
     } finally {
       setIssuingIds((prev) => {
         const next = { ...prev };
@@ -396,23 +538,19 @@ function ScotMobileApp() {
     }
     await requestAlertPermission();
     setAlertsEnabled(true);
-    recordAlert(
-      'SCOT Live Alerts Active',
-      'Real-time room and equipment booking alerts are now enabled.'
-    );
+    recordAlert('Alerts Turned On', 'You will get instant alerts for new bookings & equipment.');
   };
 
   const handleTestAlert = () => {
-    recordAlert(
-      'New Room Booking: Board Room',
-      `Building 1 · ${selectedDate} (10:00–12:00) · Live notification verified!`
-    );
+    recordAlert('Test Alert', 'Live notifications are working properly!');
   };
 
   const todayStr = getTodayStr();
+  const yesterdayStr = format(subDays(new Date(), 1), 'yyyy-MM-dd');
+  const tomorrowStr = format(addDays(new Date(), 1), 'yyyy-MM-dd');
   const isToday = selectedDate === todayStr;
 
-  // 3-Hour Pre-Session Equipment Reminder Banners (all un-issued equipment needed today within 3h of startTime through endTime)
+  // Stacked 3-Hour Pre-Session Equipment Reminder Cards (disappear once ticked as Issued)
   const dueEquipmentReminders = useMemo(() => {
     const nowMs = now.getTime();
     return (equipmentBookings || [])
@@ -432,7 +570,7 @@ function ScotMobileApp() {
       .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
   }, [equipmentBookings, todayStr, now, readyEqIds]);
 
-  // Fire real-time device notification once when each equipment booking enters its 3-hour pre-session window
+  // Fire device notification once per equipment booking when entering the 3-hour window
   useEffect(() => {
     if (!configLoaded || dueEquipmentReminders.length === 0) return;
 
@@ -443,8 +581,8 @@ function ScotMobileApp() {
         addedNew = true;
         const countdown = formatCountdown(rem.minsUntilStart);
         recordAlert(
-          `Equipment Reminder: ${rem.itemsSummary || 'Equipment'}`,
-          `${countdown} (${rem.startTime}–${rem.endTime}) at ${rem.location || 'Campus'}. Tick to mark issued.`,
+          `Equipment Needed ${countdown}`,
+          `${rem.itemsSummary || 'Equipment'} at ${rem.location || 'Campus'} (${formatTimeRange12h(rem.startTime, rem.endTime)})`,
           rem.date,
           'equipment'
         );
@@ -459,50 +597,46 @@ function ScotMobileApp() {
     }
   }, [configLoaded, dueEquipmentReminders, todayStr]);
 
-  const stats = useMemo(() => {
-    const dayRooms = bookings.filter((b) => b.date === selectedDate);
+  // Plain-English Summary for the "Now & Up Next" Hero Card
+  const daySummary = useMemo(() => {
+    const dayRooms = bookings
+      .filter((b) => b.date === selectedDate)
+      .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
     const dayEq = equipmentBookings.filter((e) => e.date === selectedDate);
-    const uniqueRooms = new Set(dayRooms.map((b) => `${b.building}-${b.room}`)).size;
+    const pendingEq = dayEq.filter((e) => !e.issued && !readyEqIds.includes(e.id)).length;
     const nowMin = now.getHours() * 60 + now.getMinutes();
 
-    let liveNow = 0;
+    let liveRooms = [];
+    let nextRoom = null;
     if (isToday) {
       dayRooms.forEach((b) => {
-        if (!b.startTime || !b.endTime) return;
-        const [sh, sm] = b.startTime.split(':').map(Number);
-        const [eh, em] = b.endTime.split(':').map(Number);
-        if (!isNaN(sh) && !isNaN(sm) && !isNaN(eh) && !isNaN(em)) {
-          if (nowMin >= sh * 60 + sm && nowMin < eh * 60 + em) liveNow++;
-        }
+        const s = toMinutes(b.startTime);
+        const e = toMinutes(b.endTime);
+        if (nowMin >= s && nowMin < e) liveRooms.push(b);
+        else if (nowMin < s && !nextRoom) nextRoom = b;
       });
+    } else if (dayRooms.length > 0) {
+      nextRoom = dayRooms[0];
     }
 
     return {
-      rooms: uniqueRooms,
-      sessions: dayRooms.length,
-      liveNow,
-      equipment: dayEq.length,
+      totalSessions: dayRooms.length,
+      liveCount: liveRooms.length,
+      nextRoom,
+      equipmentCount: dayEq.length,
+      pendingEq,
     };
-  }, [bookings, equipmentBookings, selectedDate, isToday, now]);
+  }, [bookings, equipmentBookings, selectedDate, isToday, now, readyEqIds]);
 
   const shiftDate = (delta) => {
     setSelectedDate(format(addDays(parseISO(selectedDate), delta), 'yyyy-MM-dd'));
   };
 
-  const syncedAgoText = lastSyncedAt
-    ? `Live · ${format(lastSyncedAt, 'hh:mm:ss a')}`
-    : 'Connecting to live portal…';
+  const isLiveConnected = syncStatus === 'firestore-live' || syncStatus === 'api-live';
 
-  const statusMeta =
-    syncStatus === 'live'
-      ? { label: syncedAgoText, color: COLORS.emerald, icon: 'radio' }
-      : syncStatus === 'preview'
-      ? { label: 'Preview · Tap key for API key', color: COLORS.amber, icon: 'eye-outline' }
-      : { label: 'Syncing with portal…', color: COLORS.amber, icon: 'sync' };
-
-  const readableHeaderDate = (() => {
+  const readableDate = (() => {
     try {
-      return format(parseISO(selectedDate), 'EEE, dd MMM yyyy');
+      return format(parseISO(selectedDate), 'EEEE, dd MMM');
     } catch {
       return selectedDate;
     }
@@ -512,44 +646,45 @@ function ScotMobileApp() {
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="light" />
 
-      {/* Top Native Header */}
+      {/* Clean, Minimal Header — Zero Technical Clutter */}
       <View style={styles.header}>
-        <View style={styles.brandRow}>
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => setStatusOpen(true)}
+          style={styles.brandRow}
+        >
           <View style={styles.logo}>
-            <Ionicons name="bar-chart" size={18} color="#fff" />
+            <Ionicons name="calendar" size={19} color="#fff" />
           </View>
-          <View style={{ flex: 1 }}>
+          <View>
             <Text style={styles.appTitle}>SCOT Schedule</Text>
-            <View style={styles.syncRow}>
-              <Ionicons name={statusMeta.icon} size={11} color={statusMeta.color} />
-              <Text numberOfLines={1} style={[styles.syncText, { color: statusMeta.color }]}>
-                {statusMeta.label}
+            <View style={styles.livePillRow}>
+              <View
+                style={[
+                  styles.liveDot,
+                  { backgroundColor: isLiveConnected ? COLORS.emerald : COLORS.amber },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.liveLabel,
+                  { color: isLiveConnected ? '#6ee7b7' : '#fcd34d' },
+                ]}
+              >
+                {isLiveConnected ? 'Live' : 'Connecting…'}
               </Text>
             </View>
           </View>
-        </View>
+        </TouchableOpacity>
 
         <View style={styles.headerActions}>
-          {!!apiKey && (
-            <TouchableOpacity
-              onPress={handleManualRefresh}
-              style={styles.iconBtn}
-              accessibilityLabel="Refresh live schedule"
-            >
-              <Ionicons
-                name="refresh"
-                size={17}
-                color={refreshing ? COLORS.emerald : COLORS.textSecondary}
-              />
-            </TouchableOpacity>
-          )}
-
           <TouchableOpacity
             onPress={() => setDownloadsOpen(true)}
-            style={[styles.iconBtn, styles.downloadBtn]}
-            accessibilityLabel="Download PDF and Excel"
+            style={styles.headerBtn}
+            accessibilityLabel="Download PDF or Excel"
           >
             <Ionicons name="download-outline" size={18} color="#a5b4fc" />
+            <Text style={styles.headerBtnText}>PDF</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -557,13 +692,13 @@ function ScotMobileApp() {
               setAlertsOpen(true);
               setUnreadCount(0);
             }}
-            style={styles.iconBtn}
-            accessibilityLabel="Notifications"
+            style={styles.bellBtn}
+            accessibilityLabel="Alerts"
           >
             <Ionicons
-              name={alertsEnabled ? 'notifications' : 'notifications-off-outline'}
-              size={18}
-              color={alertsEnabled ? COLORS.emerald : COLORS.textMuted}
+              name={alertsEnabled ? 'notifications-outline' : 'notifications-off-outline'}
+              size={20}
+              color={alertsEnabled ? '#fff' : COLORS.textMuted}
             />
             {unreadCount > 0 && (
               <View style={styles.badge}>
@@ -571,57 +706,55 @@ function ScotMobileApp() {
               </View>
             )}
           </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setSettingsOpen(true)}
-            style={styles.iconBtn}
-            accessibilityLabel="API Key Settings"
-          >
-            <Ionicons name="key-outline" size={17} color={COLORS.amber} />
-          </TouchableOpacity>
         </View>
       </View>
 
-      {/* Main Scrollable Content */}
+      {/* Main Smooth Scrollable Content with Pull-to-Refresh */}
       <ScrollView
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleManualRefresh}
+            tintColor={COLORS.primary}
+          />
+        }
       >
-        {/* Live In-App Real-Time Alert Toast */}
+        {/* Friendly Live Toast */}
         {liveToast && (
           <View style={styles.liveToast}>
+            <Ionicons name="checkmark-circle" size={20} color={COLORS.emerald} />
             <View style={{ flex: 1 }}>
               <Text style={styles.liveToastTitle}>{liveToast.title}</Text>
               <Text style={styles.liveToastBody}>{liveToast.body}</Text>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              {!!liveToast.targetDate && (
-                <TouchableOpacity
-                  onPress={() => {
-                    setSelectedDate(liveToast.targetDate);
-                    if (liveToast.targetTab) setActiveTab(liveToast.targetTab);
-                    setLiveToast(null);
-                  }}
-                  style={styles.toastViewBtn}
-                >
-                  <Text style={styles.toastViewText}>View</Text>
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity onPress={() => setLiveToast(null)}>
-                <Ionicons name="close" size={16} color="#a7f3d0" />
+            {!!liveToast.targetDate && (
+              <TouchableOpacity
+                onPress={() => {
+                  setSelectedDate(liveToast.targetDate);
+                  if (liveToast.targetTab) setActiveTab(liveToast.targetTab);
+                  setLiveToast(null);
+                }}
+                style={styles.toastViewBtn}
+              >
+                <Text style={styles.toastViewText}>Open</Text>
               </TouchableOpacity>
-            </View>
+            )}
+            <TouchableOpacity onPress={() => setLiveToast(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Ionicons name="close" size={18} color="#a7f3d0" />
+            </TouchableOpacity>
           </View>
         )}
 
-        {/* Stacked 3-Hour Pre-Session Equipment Reminder Banners (each with Tick/Radio button to mark Issued & email) */}
+        {/* Stacked 3-Hour Pre-Session Equipment Reminder Banners (Each with Big Tick Button) */}
         {dueEquipmentReminders.length > 0 && (
           <View style={styles.remindersStack}>
             <View style={styles.remindersHeader}>
-              <Ionicons name="alarm-outline" size={14} color="#fcd34d" />
+              <Ionicons name="alarm" size={16} color="#fcd34d" />
               <Text style={styles.remindersHeaderText}>
-                EQUIPMENT REMINDERS DUE ({dueEquipmentReminders.length})
+                Equipment Needed Soon ({dueEquipmentReminders.length})
               </Text>
             </View>
             {dueEquipmentReminders.map((rem) => {
@@ -632,37 +765,35 @@ function ScotMobileApp() {
                   key={rem.id}
                   style={[styles.reminderBanner, isUrgent && styles.reminderBannerUrgent]}
                 >
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <View style={styles.reminderTopRow}>
-                      <View style={[styles.reminderBadge, isUrgent && styles.reminderBadgeUrgent]}>
-                        <Text style={[styles.reminderBadgeText, isUrgent && { color: '#fecaca' }]}>
-                          {formatCountdown(rem.minsUntilStart)}
-                        </Text>
-                      </View>
-                      <Text style={styles.reminderTime}>
-                        {rem.startTime} – {rem.endTime}
+                  <View style={styles.reminderTopRow}>
+                    <View style={[styles.reminderBadge, isUrgent && styles.reminderBadgeUrgent]}>
+                      <Text style={[styles.reminderBadgeText, isUrgent && { color: '#fecaca' }]}>
+                        {formatCountdown(rem.minsUntilStart)}
                       </Text>
                     </View>
-                    <Text style={styles.reminderItems}>{rem.itemsSummary || 'Equipment'}</Text>
-                    <Text style={styles.reminderMeta}>
-                      {rem.location || 'SCOT Campus'}
-                      {rem.department ? ` · ${rem.department}` : ''}
+                    <Text style={styles.reminderTime}>
+                      {formatTimeRange12h(rem.startTime, rem.endTime)}
                     </Text>
                   </View>
+                  <Text style={styles.reminderItems}>{rem.itemsSummary || 'Equipment'}</Text>
+                  <Text style={styles.reminderMeta}>
+                    {rem.location || 'SCOT Campus'}
+                    {rem.department ? ` · ${rem.department}` : ''}
+                  </Text>
 
                   <TouchableOpacity
                     disabled={isBusy}
-                    activeOpacity={0.8}
+                    activeOpacity={0.82}
                     onPress={() => handleMarkEquipmentIssued(rem)}
                     style={styles.reminderTickBtn}
                   >
                     {isBusy ? (
                       <ActivityIndicator size="small" color="#fff" />
                     ) : (
-                      <Ionicons name="radio-button-off" size={18} color="#fde68a" />
+                      <Ionicons name="radio-button-off" size={19} color="#fde68a" />
                     )}
                     <Text style={styles.reminderTickText}>
-                      {isBusy ? 'Sending…' : 'Issued'}
+                      {isBusy ? 'Saving & Emailing…' : 'Tap to Mark Issued'}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -671,7 +802,7 @@ function ScotMobileApp() {
           </View>
         )}
 
-        {/* Sync Error Banner */}
+        {/* Simple Error Banner (only if truly disconnected) */}
         {!!syncError && (
           <View style={styles.errBanner}>
             <Text style={styles.errBannerText}>{syncError}</Text>
@@ -681,68 +812,74 @@ function ScotMobileApp() {
           </View>
         )}
 
-        {/* Date Switcher */}
-        <View style={styles.dateBar}>
-          <TouchableOpacity onPress={() => shiftDate(-1)} style={styles.dateArrow}>
-            <Ionicons name="chevron-back" size={18} color={COLORS.text} />
-          </TouchableOpacity>
-
-          <View style={styles.dateCenter}>
-            <Text style={styles.dateLabel}>{readableHeaderDate}</Text>
-            {!isToday && (
-              <TouchableOpacity
-                onPress={() => setSelectedDate(todayStr)}
-                style={styles.todayChip}
-              >
-                <Text style={styles.todayChipText}>Today</Text>
-              </TouchableOpacity>
-            )}
+        {/* Friendly Quick Day Picker: Yesterday · Today · Tomorrow + Arrows */}
+        <View style={styles.dayCard}>
+          <View style={styles.quickDaysRow}>
+            {[
+              { label: 'Yesterday', value: yesterdayStr },
+              { label: 'Today', value: todayStr },
+              { label: 'Tomorrow', value: tomorrowStr },
+            ].map((d) => {
+              const active = selectedDate === d.value;
+              return (
+                <TouchableOpacity
+                  key={d.label}
+                  activeOpacity={0.8}
+                  onPress={() => setSelectedDate(d.value)}
+                  style={[styles.quickDayBtn, active && styles.quickDayBtnActive]}
+                >
+                  <Text style={[styles.quickDayText, active && styles.quickDayTextActive]}>
+                    {d.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
-          <TouchableOpacity onPress={() => shiftDate(1)} style={styles.dateArrow}>
-            <Ionicons name="chevron-forward" size={18} color={COLORS.text} />
-          </TouchableOpacity>
+          <View style={styles.dateStepper}>
+            <TouchableOpacity onPress={() => shiftDate(-1)} style={styles.dateArrow}>
+              <Ionicons name="chevron-back" size={20} color="#fff" />
+            </TouchableOpacity>
+            <Text style={styles.dateLabel}>{readableDate}</Text>
+            <TouchableOpacity onPress={() => shiftDate(1)} style={styles.dateArrow}>
+              <Ionicons name="chevron-forward" size={20} color="#fff" />
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {/* Summary KPI Strip */}
-        <View style={styles.kpiRow}>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>ROOMS</Text>
-            <Text style={styles.kpiValue}>
-              {stats.rooms}{' '}
-              <Text style={styles.kpiSub}>({stats.sessions})</Text>
+        {/* Plain-English "At a Glance" Summary Banner */}
+        <View style={styles.glanceCard}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={styles.glanceHeadline}>
+              {daySummary.liveCount > 0
+                ? `${daySummary.liveCount} room${daySummary.liveCount > 1 ? 's' : ''} in use right now`
+                : daySummary.totalSessions > 0
+                ? `${daySummary.totalSessions} room booking${daySummary.totalSessions > 1 ? 's' : ''} scheduled`
+                : 'No classroom bookings'}
+            </Text>
+            <Text style={styles.glanceSub}>
+              {daySummary.nextRoom
+                ? `Next: ${daySummary.nextRoom.room} at ${formatTimeRange12h(daySummary.nextRoom.startTime, daySummary.nextRoom.endTime).split(' – ')[0]}`
+                : daySummary.equipmentCount > 0
+                ? `${daySummary.equipmentCount} equipment request${daySummary.equipmentCount > 1 ? 's' : ''} for this day`
+                : 'Campus rooms are free'}
             </Text>
           </View>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>LIVE NOW</Text>
-            <Text
-              style={[
-                styles.kpiValue,
-                { color: stats.liveNow > 0 ? '#f87171' : COLORS.emerald },
-              ]}
+
+          {daySummary.pendingEq > 0 && activeTab !== 'equipment' && (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setActiveTab('equipment')}
+              style={styles.eqQuickPill}
             >
-              {stats.liveNow}
-            </Text>
-          </View>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>EQUIPMENT</Text>
-            <Text style={[styles.kpiValue, { color: COLORS.cyan }]}>{stats.equipment}</Text>
-          </View>
+              <Ionicons name="construct" size={14} color="#67e8f9" />
+              <Text style={styles.eqQuickText}>{daySummary.pendingEq} Gear</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
-        {/* Active Screen */}
-        {activeTab === 'gantt' && (
-          <GanttScreen
-            buildings={buildings}
-            bookings={bookings}
-            selectedDate={selectedDate}
-            isToday={isToday}
-            now={now}
-            onSelectBooking={setSelectedBooking}
-          />
-        )}
-
-        {activeTab === 'table' && (
+        {/* Active Tab Screen */}
+        {activeTab === 'rooms' && (
           <TableScreen
             bookings={bookings}
             selectedDate={selectedDate}
@@ -750,6 +887,17 @@ function ScotMobileApp() {
             now={now}
             readyIds={readyRoomsByDate[selectedDate] || []}
             onToggleReady={toggleReadyRoom}
+            onSelectBooking={setSelectedBooking}
+          />
+        )}
+
+        {activeTab === 'timeline' && (
+          <GanttScreen
+            buildings={buildings}
+            bookings={bookings}
+            selectedDate={selectedDate}
+            isToday={isToday}
+            now={now}
             onSelectBooking={setSelectedBooking}
           />
         )}
@@ -766,12 +914,18 @@ function ScotMobileApp() {
         )}
       </ScrollView>
 
-      {/* Bottom Tab Navigation (No Login/Signup!) */}
+      {/* Clean, Plain-English 3-Tab Bottom Bar */}
       <View style={styles.tabBar}>
         {[
-          { id: 'gantt', label: 'Gantt', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
-          { id: 'table', label: 'Table', icon: 'grid-outline', activeIcon: 'grid' },
-          { id: 'equipment', label: 'Equipment', icon: 'construct-outline', activeIcon: 'construct' },
+          { id: 'rooms', label: 'Rooms', icon: 'business-outline', activeIcon: 'business' },
+          { id: 'timeline', label: 'Timeline', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
+          {
+            id: 'equipment',
+            label: 'Equipment',
+            icon: 'construct-outline',
+            activeIcon: 'construct',
+            count: dueEquipmentReminders.length,
+          },
         ].map((tab) => {
           const active = activeTab === tab.id;
           return (
@@ -781,18 +935,25 @@ function ScotMobileApp() {
               onPress={() => setActiveTab(tab.id)}
               style={[styles.tabItem, active && styles.tabItemActive]}
             >
-              <Ionicons
-                name={active ? tab.activeIcon : tab.icon}
-                size={20}
-                color={active ? '#818cf8' : COLORS.textSecondary}
-              />
+              <View style={{ position: 'relative' }}>
+                <Ionicons
+                  name={active ? tab.activeIcon : tab.icon}
+                  size={22}
+                  color={active ? '#a5b4fc' : COLORS.textMuted}
+                />
+                {tab.count > 0 && (
+                  <View style={styles.tabDot}>
+                    <Text style={styles.tabDotText}>{tab.count}</Text>
+                  </View>
+                )}
+              </View>
               <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{tab.label}</Text>
             </TouchableOpacity>
           );
         })}
       </View>
 
-      {/* Modals */}
+      {/* Friendly Modals */}
       <BookingDetailModal
         booking={selectedBooking}
         onClose={() => setSelectedBooking(null)}
@@ -812,9 +973,15 @@ function ScotMobileApp() {
         onTestAlert={handleTestAlert}
         alertFeed={alertFeed}
       />
-      <ApiKeySettingsModal
-        visible={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+      <LiveDatabaseModal
+        visible={statusOpen}
+        onClose={() => setStatusOpen(false)}
+        connectionMode={connectionMode}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        roomsCount={bookings.length}
+        equipmentCount={equipmentBookings.length}
+        onReconnect={() => setReconnectSeq((n) => n + 1)}
         portalUrl={portalUrl}
         apiKey={apiKey}
         onSave={handleSaveApiConfig}
@@ -822,7 +989,6 @@ function ScotMobileApp() {
     </SafeAreaView>
   );
 
-  // On desktop web browsers, render in a crisp centered mobile phone frame for clean local preview
   if (Platform.OS === 'web') {
     return (
       <View style={styles.webBackdrop}>
@@ -846,7 +1012,7 @@ const styles = StyleSheet.create({
   webBackdrop: {
     flex: 1,
     minHeight: '100vh',
-    backgroundColor: '#050814',
+    backgroundColor: '#060a16',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 14,
@@ -857,7 +1023,7 @@ const styles = StyleSheet.create({
     height: '96vh',
     maxHeight: 880,
     backgroundColor: COLORS.bg,
-    borderRadius: 32,
+    borderRadius: 34,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.14)',
     overflow: 'hidden',
@@ -873,56 +1039,64 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    backgroundColor: '#0d1426',
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    backgroundColor: COLORS.surfaceAlt,
     borderBottomWidth: 1,
     borderColor: COLORS.border,
-    gap: 8,
   },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   logo: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     backgroundColor: COLORS.primaryDark,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  appTitle: { color: '#fff', fontSize: 15, fontWeight: '800' },
-  syncRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1 },
-  syncText: { fontSize: 10, fontWeight: '600' },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+  appTitle: { color: '#fff', fontSize: 17, fontWeight: '800', letterSpacing: -0.2 },
+  livePillRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
+  liveDot: { width: 8, height: 8, borderRadius: 4 },
+  liveLabel: { fontSize: 12, fontWeight: '700' },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 40,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(99,102,241,0.38)',
+  },
+  headerBtnText: { color: '#c7d2fe', fontSize: 13, fontWeight: '800' },
+  bellBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
-  downloadBtn: {
-    backgroundColor: COLORS.primarySoft,
-    borderColor: 'rgba(99,102,241,0.35)',
-  },
   badge: {
     position: 'absolute',
     top: -4,
     right: -4,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     backgroundColor: COLORS.red,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 3,
+    paddingHorizontal: 4,
   },
-  badgeText: { color: '#fff', fontSize: 9, fontWeight: '800' },
+  badgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
   body: { flex: 1 },
-  bodyContent: { padding: 14, gap: 12, paddingBottom: 24 },
+  bodyContent: { padding: 15, gap: 14, paddingBottom: 28 },
   liveToast: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -930,133 +1104,167 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(16,185,129,0.16)',
     borderWidth: 1,
     borderColor: 'rgba(52,211,153,0.45)',
-    borderRadius: 15,
-    padding: 12,
+    borderRadius: 16,
+    padding: 13,
   },
-  liveToastTitle: { color: '#d1fae5', fontSize: 12, fontWeight: '800' },
-  liveToastBody: { color: '#a7f3d0', fontSize: 11, marginTop: 2 },
+  liveToastTitle: { color: '#ecfdf5', fontSize: 13.5, fontWeight: '800' },
+  liveToastBody: { color: '#a7f3d0', fontSize: 12, marginTop: 2 },
   toastViewBtn: {
-    backgroundColor: COLORS.emerald,
+    backgroundColor: COLORS.emeraldDark,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  toastViewText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  remindersStack: { gap: 10 },
+  remindersHeader: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 2 },
+  remindersHeaderText: { color: '#fde68a', fontSize: 13, fontWeight: '800' },
+  reminderBanner: {
+    backgroundColor: 'rgba(245,158,11,0.14)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(251,191,36,0.45)',
+    borderRadius: 18,
+    padding: 14,
+    gap: 8,
+  },
+  reminderBannerUrgent: {
+    backgroundColor: 'rgba(239,68,68,0.15)',
+    borderColor: 'rgba(248,113,113,0.55)',
+  },
+  reminderTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  reminderBadge: {
+    backgroundColor: 'rgba(245,158,11,0.28)',
     paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderRadius: 8,
   },
-  toastViewText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  reminderBadgeUrgent: { backgroundColor: 'rgba(239,68,68,0.34)' },
+  reminderBadgeText: { color: '#fef3c7', fontSize: 11.5, fontWeight: '800' },
+  reminderTime: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  reminderItems: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  reminderMeta: { color: COLORS.textSecondary, fontSize: 13 },
+  reminderTickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.bg,
+    borderWidth: 1.5,
+    borderColor: 'rgba(251,191,36,0.55)',
+    borderRadius: 13,
+    paddingVertical: 11,
+    marginTop: 2,
+  },
+  reminderTickText: { color: '#fef3c7', fontSize: 14, fontWeight: '800' },
   errBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    backgroundColor: COLORS.redSoft,
-    borderRadius: 13,
-    padding: 10,
-  },
-  errBannerText: { color: '#fecaca', fontSize: 11, flex: 1 },
-  retryChip: {
-    backgroundColor: COLORS.red,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  retryChipText: { color: '#fff', fontSize: 11, fontWeight: '700' },
-  remindersStack: { gap: 8 },
-  remindersHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 2 },
-  remindersHeaderText: { color: '#fcd34d', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.7 },
-  reminderBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 10,
-    backgroundColor: 'rgba(245,158,11,0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(251,191,36,0.4)',
-    borderRadius: 16,
+    backgroundColor: COLORS.redSoft,
+    borderRadius: 14,
     padding: 12,
   },
-  reminderBannerUrgent: {
-    backgroundColor: 'rgba(239,68,68,0.15)',
-    borderColor: 'rgba(248,113,113,0.48)',
+  errBannerText: { color: '#fecaca', fontSize: 13, flex: 1 },
+  retryChip: {
+    backgroundColor: COLORS.red,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
   },
-  reminderTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  reminderBadge: {
-    backgroundColor: 'rgba(245,158,11,0.25)',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  reminderBadgeUrgent: { backgroundColor: 'rgba(239,68,68,0.32)' },
-  reminderBadgeText: { color: '#fde68a', fontSize: 10, fontWeight: '800' },
-  reminderTime: { color: '#fff', fontSize: 11, fontWeight: '700' },
-  reminderItems: { color: '#fff', fontSize: 13, fontWeight: '800' },
-  reminderMeta: { color: '#cbd5e1', fontSize: 11 },
-  reminderTickBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(11,17,32,0.75)',
+  retryChipText: { color: '#fff', fontSize: 12.5, fontWeight: '800' },
+  dayCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(251,191,36,0.45)',
-    borderRadius: 12,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
+    borderColor: COLORS.border,
+    padding: 10,
+    gap: 10,
   },
-  reminderTickText: { color: '#fef3c7', fontSize: 11, fontWeight: '800' },
-  dateBar: {
+  quickDaysRow: { flexDirection: 'row', gap: 6 },
+  quickDayBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: COLORS.bg,
+    alignItems: 'center',
+  },
+  quickDayBtnActive: {
+    backgroundColor: COLORS.primaryDark,
+  },
+  quickDayText: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '700' },
+  quickDayTextActive: { color: '#fff' },
+  dateStepper: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 6,
+    paddingHorizontal: 2,
   },
   dateArrow: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.06)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dateCenter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  dateLabel: { color: '#fff', fontSize: 14, fontWeight: '800' },
-  todayChip: {
-    backgroundColor: COLORS.primaryDark,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  todayChipText: { color: '#fff', fontSize: 10, fontWeight: '700' },
-  kpiRow: { flexDirection: 'row', gap: 8 },
-  kpiCard: {
-    flex: 1,
-    backgroundColor: COLORS.surface,
-    borderRadius: 15,
+  dateLabel: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  glanceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: COLORS.surfaceElevated,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 11,
+    borderColor: 'rgba(99,102,241,0.28)',
+    padding: 15,
   },
-  kpiLabel: { color: COLORS.textSecondary, fontSize: 9.5, fontWeight: '700', letterSpacing: 0.6 },
-  kpiValue: { color: '#fff', fontSize: 18, fontWeight: '800', marginTop: 2 },
-  kpiSub: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '500' },
+  glanceHeadline: { color: '#fff', fontSize: 15.5, fontWeight: '800' },
+  glanceSub: { color: COLORS.textSecondary, fontSize: 13 },
+  eqQuickPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.cyanSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(34,211,238,0.4)',
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 11,
+  },
+  eqQuickText: { color: '#cffafe', fontSize: 12.5, fontWeight: '800' },
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: '#0d1426',
+    backgroundColor: COLORS.surfaceAlt,
     borderTopWidth: 1,
     borderColor: COLORS.border,
     paddingVertical: 8,
-    paddingHorizontal: 14,
-    justifyContent: 'space-around',
+    paddingHorizontal: 12,
+    gap: 8,
   },
   tabItem: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 18,
+    paddingVertical: 8,
     borderRadius: 14,
-    gap: 2,
+    gap: 3,
   },
   tabItemActive: { backgroundColor: COLORS.primarySoft },
-  tabLabel: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '700' },
-  tabLabelActive: { color: '#a5b4fc' },
+  tabLabel: { color: COLORS.textMuted, fontSize: 12.5, fontWeight: '700' },
+  tabLabelActive: { color: '#c7d2fe' },
+  tabDot: {
+    position: 'absolute',
+    top: -4,
+    right: -10,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: COLORS.amber,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  tabDotText: { color: '#0c1222', fontSize: 10, fontWeight: '900' },
 });

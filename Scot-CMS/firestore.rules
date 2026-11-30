@@ -27,8 +27,14 @@ service cloud.firestore {
     function isOwner(userId) {
       return isScotUser() && request.auth.uid == userId;
     }
+    // Strictly scoped mobile staff operation: can ONLY flip equipment `issued` -> true
+    function isEquipmentIssueUpdate() {
+      return resource.data.issued != true &&
+             request.resource.data.issued == true &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['issued', 'issuedAt']);
+    }
 
-    // ─── Users ────────────────────────────────────────────────────────────
+    // ─── Users (Internal @scot.lk only) ───────────────────────────────────
     match /users/{userId} {
       allow read:   if isScotUser();
       allow create: if isOwner(userId);
@@ -36,9 +42,9 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // ─── Room Bookings (Internal @scot.lk employees only) ─────────────────
+    // ─── Room Bookings (Direct read for live schedule boards/app; @scot.lk writes only) ──
     match /bookings/{bookingId} {
-      allow read:   if isScotUser();
+      allow read:   if true;
       allow create: if isScotUser() &&
                        request.resource.data.userId == request.auth.uid &&
                        request.resource.data.status == 'Approved';
@@ -48,38 +54,48 @@ service cloud.firestore {
       allow delete: if isOwner(resource.data.userId) || isAdmin();
     }
 
-    // ─── Equipment Bookings ───────────────────────────────────────────────
+    // ─── Equipment Bookings (Direct live read + strictly scoped Mark Issued from mobile app) ──
     match /equipment_bookings/{bookingId} {
-      allow read:   if isScotUser();
+      allow read:   if true;
       allow create: if isScotUser() &&
                        request.resource.data.userId == request.auth.uid;
-      allow update: if isAdmin() || (isOwner(resource.data.userId) && request.resource.data.status == 'Cancelled');
+      allow update: if isAdmin() ||
+                       (isOwner(resource.data.userId) && request.resource.data.status == 'Cancelled') ||
+                       isEquipmentIssueUpdate();
       allow delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+
+    // ─── Room Readiness Checklist (Live multi-device Opened/Ready status for campus staff) ──
+    match /room_readiness/{bookingId} {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly(['bookingId', 'date', 'ready', 'updatedAt']) &&
+                               request.resource.data.ready is bool;
+      allow delete: if isAdmin();
     }
 
     // ─── Equipment Catalog (Admin-managed inventory & quantities) ─────────
     match /equipment_catalog/{itemId} {
-      allow read:  if isScotUser();
+      allow read:  if true;
       allow write: if isAdmin();
     }
 
-    // ─── Room Locks (Concurrency) ─────────────────────────────────────────
+    // ─── Room Locks (Concurrency — internal portal only) ──────────────────
     match /room_locks/{lockId} {
       allow read, write: if isScotUser();
     }
 
-    // ─── Admins ───────────────────────────────────────────────────────────
+    // ─── Admins (Internal only) ───────────────────────────────────────────
     match /admins/{email} {
       allow read:   if isScotUser();
       allow write:  if isAdmin();
     }
 
-    // ─── API Keys (Admin-only management for external read-only Gantt app) ──
+    // ─── API Keys (Admin-only management) ─────────────────────────────────
     match /api_keys/{keyId} {
       allow read, write: if isAdmin();
     }
 
-    // ─── Settings ─────────────────────────────────────────────────────────
+    // ─── Settings (Internal only) ─────────────────────────────────────────
     match /settings/{document=**} {
       allow read:   if isScotUser();
       allow write:  if isAdmin();

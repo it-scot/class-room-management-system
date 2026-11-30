@@ -1,7 +1,8 @@
 // src/screens/GanttScreen.js
-// React Native Horizontal Visual Gantt Timeline (08:00–18:00) with live NOW line.
+// Clean, easy-to-read Visual Timeline (8 AM – 6 PM) with friendly 12-hour labels,
+// taller touch-friendly rows, and automatic smooth scroll to the current hour.
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -10,29 +11,42 @@ import {
   StyleSheet,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, GANTT_BAR_PALETTE } from '../theme/colors';
+import {
+  COLORS,
+  GANTT_BAR_PALETTE,
+  formatTime12h,
+  shortenBuilding,
+} from '../theme/colors';
 
 const START_HOUR = 8;
 const END_HOUR = 18;
 const TOTAL_HOURS = END_HOUR - START_HOUR;
-const HOUR_WIDTH = 64;
+const HOUR_WIDTH = 78;
 const TIMELINE_WIDTH = TOTAL_HOURS * HOUR_WIDTH;
-const ROOM_COL_WIDTH = 114;
+const ROOM_COL_WIDTH = 118;
 
-const shortenBuilding = (b) => (b || '').replace(/ \(.+\)/, '').trim();
 const toMinutes = (t) => {
-  const [h, m] = (t || '08:00').split(':').map(Number);
-  return h * 60 + m;
+  if (!t || typeof t !== 'string') return START_HOUR * 60;
+  const [h, m] = t.split(':').map(Number);
+  return (isNaN(h) ? START_HOUR : h) * 60 + (isNaN(m) ? 0 : m);
 };
+
 const roomMatches = (bookingRoom, colRoom) => {
   if (bookingRoom === colRoom) return true;
   if (colRoom === 'ME Lab' && bookingRoom === 'Mechatronics Lab') return true;
   return false;
 };
 
+const formatHourHeader = (h) => {
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12} ${suffix}`;
+};
+
 const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelectBooking }) => {
   const [buildingFilter, setBuildingFilter] = useState('All');
   const [bookedOnly, setBookedOnly] = useState(true);
+  const timelineScrollRef = useRef(null);
 
   const dayBookings = useMemo(
     () => (bookings || []).filter((b) => b.date === selectedDate),
@@ -80,11 +94,21 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
     return (hr - START_HOUR) * HOUR_WIDTH;
   }, [isToday, now]);
 
+  // Smoothly scroll timeline near current time when opening Today
+  useEffect(() => {
+    if (!isToday || nowOffsetPx === null || !timelineScrollRef.current) return;
+    const targetX = Math.max(0, nowOffsetPx - HOUR_WIDTH);
+    const timer = setTimeout(() => {
+      timelineScrollRef.current?.scrollTo({ x: targetX, animated: true });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [isToday, selectedDate, rows.length]);
+
   return (
     <View style={styles.container}>
-      {/* Filter Bar */}
+      {/* Simple Filter Row */}
       <View style={styles.filterRow}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPills}>
+        <View style={styles.filterPills}>
           {['All', 'Building 1', 'Building 2'].map((b) => {
             const active = buildingFilter === b;
             return (
@@ -95,12 +119,12 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
                 style={[styles.pill, active && styles.pillActive]}
               >
                 <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                  {b === 'All' ? 'All Buildings' : b}
+                  {b === 'All' ? 'All' : b}
                 </Text>
               </TouchableOpacity>
             );
           })}
-        </ScrollView>
+        </View>
 
         <TouchableOpacity
           activeOpacity={0.8}
@@ -109,7 +133,7 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
         >
           <Ionicons
             name={bookedOnly ? 'checkmark-circle' : 'layers-outline'}
-            size={14}
+            size={15}
             color={bookedOnly ? COLORS.emerald : COLORS.textSecondary}
           />
           <Text style={[styles.toggleText, bookedOnly && styles.toggleTextActive]}>
@@ -118,31 +142,17 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
         </TouchableOpacity>
       </View>
 
-      {/* Legend */}
+      {/* Clean Legend */}
       <View style={styles.legendRow}>
-        <View style={styles.legendItem}>
-          <View style={[styles.dot, { backgroundColor: COLORS.sky }]} />
-          <Text style={styles.legendText}>Building 1</Text>
-        </View>
-        <View style={styles.legendItem}>
-          <View style={[styles.dot, { backgroundColor: COLORS.violet }]} />
-          <Text style={styles.legendText}>Building 2</Text>
-        </View>
-        {nowOffsetPx !== null && (
-          <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: COLORS.red }]} />
-            <Text style={[styles.legendText, { color: '#fca5a5' }]}>Current Time</Text>
-          </View>
-        )}
-        <Text style={styles.hintText}>Swipe timeline →</Text>
+        <Text style={styles.hintText}>Tap any colored block for full details · Swipe →</Text>
       </View>
 
       {rows.length === 0 ? (
         <View style={styles.emptyCard}>
           <Ionicons name="calendar-clear-outline" size={32} color={COLORS.textMuted} />
-          <Text style={styles.emptyTitle}>No classrooms booked</Text>
+          <Text style={styles.emptyTitle}>No rooms booked for this day</Text>
           <Text style={styles.emptySub}>
-            Tap &ldquo;Booked Only&rdquo; to inspect empty rooms, or change the date above.
+            Tap &ldquo;Booked Only&rdquo; to show empty rooms, or pick another day above.
           </Text>
         </View>
       ) : (
@@ -157,7 +167,7 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
                 const isB1 = row.building === 'Building 1';
                 return (
                   <View key={row.key} style={styles.roomLabelCell}>
-                    <Text numberOfLines={1} style={styles.roomName}>
+                    <Text numberOfLines={2} style={styles.roomName}>
                       {row.room}
                     </Text>
                     <Text
@@ -174,15 +184,17 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
             </View>
 
             {/* Horizontally Scrollable Timeline */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <ScrollView
+              ref={timelineScrollRef}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+            >
               <View style={{ width: TIMELINE_WIDTH }}>
                 {/* Hour Header Row */}
                 <View style={styles.hourHeaderRow}>
                   {hours.map((h) => (
                     <View key={h} style={[styles.hourHeaderCell, { width: HOUR_WIDTH }]}>
-                      <Text style={styles.hourHeaderText}>
-                        {String(h).padStart(2, '0')}:00
-                      </Text>
+                      <Text style={styles.hourHeaderText}>{formatHourHeader(h)}</Text>
                     </View>
                   ))}
                 </View>
@@ -190,7 +202,6 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
                 {/* Timeline Tracks */}
                 {rows.map((row) => (
                   <View key={row.key} style={styles.trackRow}>
-                    {/* Vertical Hour Gridlines */}
                     <View style={styles.gridOverlay} pointerEvents="none">
                       {hours.map((h) => (
                         <View key={h} style={[styles.gridCol, { width: HOUR_WIDTH }]} />
@@ -211,8 +222,8 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
                       const endHr = Math.min(END_HOUR, toMinutes(b.endTime) / 60);
                       if (endHr <= START_HOUR || startHr >= END_HOUR) return null;
 
-                      const left = (startHr - START_HOUR) * HOUR_WIDTH + 2;
-                      const width = Math.max((endHr - startHr) * HOUR_WIDTH - 4, 46);
+                      const left = (startHr - START_HOUR) * HOUR_WIDTH + 3;
+                      const width = Math.max((endHr - startHr) * HOUR_WIDTH - 6, 62);
 
                       return (
                         <TouchableOpacity
@@ -231,14 +242,14 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
                         >
                           <View style={styles.barTop}>
                             <Text numberOfLines={1} style={styles.barTime}>
-                              {b.startTime}–{b.endTime}
+                              {formatTime12h(b.startTime)}
                             </Text>
                             {!!b.specialRequirement && (
-                              <Ionicons name="warning" size={11} color="#fde68a" />
+                              <Ionicons name="alert-circle" size={13} color="#fde68a" />
                             )}
                           </View>
                           <Text numberOfLines={1} style={styles.barSub}>
-                            {b.department || b.reason}
+                            {b.department || b.reason || 'Booked'}
                           </Text>
                         </TouchableOpacity>
                       );
@@ -255,13 +266,13 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
 };
 
 const styles = StyleSheet.create({
-  container: { gap: 10 },
+  container: { gap: 12 },
   filterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   filterPills: { flexDirection: 'row', gap: 6 },
   pill: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 11,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 12,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -270,15 +281,15 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primaryDark,
     borderColor: COLORS.primary,
   },
-  pillText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
+  pillText: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '700' },
   pillTextActive: { color: '#fff' },
   toggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 11,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 12,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -287,58 +298,55 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.emeraldSoft,
     borderColor: 'rgba(16,185,129,0.4)',
   },
-  toggleText: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '600' },
+  toggleText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
   toggleTextActive: { color: '#6ee7b7' },
-  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 2 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  dot: { width: 7, height: 7, borderRadius: 4 },
-  legendText: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '500' },
-  hintText: { marginLeft: 'auto', color: COLORS.textMuted, fontSize: 10, fontWeight: '600' },
+  legendRow: { paddingHorizontal: 2 },
+  hintText: { color: COLORS.textMuted, fontSize: 12, fontWeight: '600' },
   ganttCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: COLORS.border,
     overflow: 'hidden',
   },
   ganttSplit: { flexDirection: 'row' },
   roomHeaderCell: {
-    height: 36,
+    height: 40,
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     backgroundColor: COLORS.surfaceAlt,
     borderBottomWidth: 1,
     borderRightWidth: 1,
     borderColor: COLORS.border,
   },
-  headerLabel: { color: COLORS.textSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 0.8 },
+  headerLabel: { color: COLORS.textMuted, fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
   roomLabelCell: {
-    height: 58,
+    height: 68,
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     borderBottomWidth: 1,
     borderRightWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surface,
   },
-  roomName: { color: COLORS.text, fontSize: 12, fontWeight: '700' },
-  buildingTag: { fontSize: 10, fontWeight: '600', marginTop: 2 },
+  roomName: { color: COLORS.text, fontSize: 13, fontWeight: '800' },
+  buildingTag: { fontSize: 11, fontWeight: '700', marginTop: 2 },
   hourHeaderRow: {
     flexDirection: 'row',
-    height: 36,
+    height: 40,
     backgroundColor: COLORS.surfaceAlt,
     borderBottomWidth: 1,
     borderColor: COLORS.border,
   },
   hourHeaderCell: {
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
     borderRightWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
+    borderColor: 'rgba(255,255,255,0.06)',
   },
-  hourHeaderText: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '600' },
+  hourHeaderText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
   trackRow: {
-    height: 58,
+    height: 68,
     position: 'relative',
     borderBottomWidth: 1,
     borderColor: COLORS.border,
@@ -347,40 +355,40 @@ const styles = StyleSheet.create({
   gridCol: {
     height: '100%',
     borderRightWidth: 1,
-    borderColor: 'rgba(255,255,255,0.04)',
+    borderColor: 'rgba(255,255,255,0.05)',
   },
   nowLine: {
     position: 'absolute',
     top: 0,
     bottom: 0,
-    width: 2,
+    width: 2.5,
     backgroundColor: COLORS.red,
     zIndex: 20,
   },
   bar: {
     position: 'absolute',
-    top: 7,
-    bottom: 7,
-    borderRadius: 10,
+    top: 8,
+    bottom: 8,
+    borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     justifyContent: 'center',
     zIndex: 10,
   },
   barTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
-  barTime: { color: '#fff', fontSize: 10, fontWeight: '800' },
-  barSub: { color: 'rgba(255,255,255,0.9)', fontSize: 10, fontWeight: '500', marginTop: 1 },
+  barTime: { color: '#fff', fontSize: 11.5, fontWeight: '800' },
+  barSub: { color: 'rgba(255,255,255,0.92)', fontSize: 11, fontWeight: '600', marginTop: 2 },
   emptyCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: COLORS.border,
-    padding: 28,
+    padding: 32,
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
-  emptyTitle: { color: COLORS.text, fontSize: 14, fontWeight: '700', marginTop: 4 },
-  emptySub: { color: COLORS.textSecondary, fontSize: 12, textAlign: 'center' },
+  emptyTitle: { color: '#fff', fontSize: 16, fontWeight: '800', marginTop: 4 },
+  emptySub: { color: COLORS.textSecondary, fontSize: 13.5, textAlign: 'center', lineHeight: 20 },
 });
 
 export default GanttScreen;

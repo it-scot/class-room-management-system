@@ -726,18 +726,19 @@ app.post('/api/gantt/equipment/issue', requireGanttApiKey, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Missing equipment booking id' });
     }
 
-    const issuedAt = new Date().toISOString();
+    const issuedAt = booking.issuedAt || new Date().toISOString();
     let stored = booking;
 
-    // 1. Persist issued flag in Firestore so all devices stay in sync (with idempotency guard)
+    // 1. Check Firestore state & persist issued flag (idempotent via issuedEmailSent so direct mobile writes still trigger exactly one email)
+    let docRef = null;
     if (hasFirebaseAdmin()) {
       try {
         const db = getFirestore();
-        const ref = db.collection('equipment_bookings').doc(booking.id);
-        const snap = await ref.get();
+        docRef = db.collection('equipment_bookings').doc(booking.id);
+        const snap = await docRef.get();
         if (snap.exists) {
           const existing = snap.data() || {};
-          if (existing.issued) {
+          if (existing.issuedEmailSent) {
             return res.json({
               ok: true,
               id: booking.id,
@@ -749,7 +750,7 @@ app.post('/api/gantt/equipment/issue', requireGanttApiKey, async (req, res) => {
           }
           stored = { id: snap.id, ...existing, ...booking };
         }
-        await ref.set(
+        await docRef.set(
           {
             issued: true,
             issuedAt,
@@ -783,6 +784,9 @@ app.post('/api/gantt/equipment/issue', requireGanttApiKey, async (req, res) => {
         ),
       });
       console.log('[EQUIPMENT ISSUED EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '));
+      if (docRef) {
+        await docRef.set({ issuedEmailSent: true }, { merge: true }).catch(() => {});
+      }
     } catch (mailErr) {
       console.error('[EQUIPMENT ISSUED EMAIL] Error:', mailErr.message);
     }

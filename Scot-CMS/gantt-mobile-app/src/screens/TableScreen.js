@@ -1,22 +1,23 @@
 // src/screens/TableScreen.js
-// React Native Schedule Table & Staff Cards view with search and local Opened/Ready checklist.
+// Super-friendly "Rooms" Schedule Screen (Default Home Tab).
+// Shows big, crystal-clear Room Cards sorted by time (with a simple 1-tap Compact List option),
+// building filters, live status badges, and one-tap live "Room Ready" sync across staff phones.
 
 import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
   TextInput,
-  ScrollView,
   TouchableOpacity,
   StyleSheet,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../theme/colors';
+import { COLORS, formatTimeRange12h, shortenBuilding } from '../theme/colors';
 
-const shortenBuilding = (b) => (b || '').replace(/ \(.+\)/, '').trim();
 const toMinutes = (t) => {
-  const [h, m] = (t || '08:00').split(':').map(Number);
-  return h * 60 + m;
+  if (!t || typeof t !== 'string') return 0;
+  const [h, m] = t.split(':').map(Number);
+  return (isNaN(h) ? 0 : h) * 60 + (isNaN(m) ? 0 : m);
 };
 
 const TableScreen = ({
@@ -29,27 +30,58 @@ const TableScreen = ({
   onSelectBooking,
 }) => {
   const [search, setSearch] = useState('');
-  const [mode, setMode] = useState('table'); // 'table' | 'cards'
+  const [buildingFilter, setBuildingFilter] = useState('All');
+  const [layoutMode, setLayoutMode] = useState('cards'); // 'cards' (default!) | 'list'
 
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
   const getStatus = (b) => {
     if (!isToday) {
-      return { label: b.status || 'Approved', bg: COLORS.skySoft, color: '#7dd3fc' };
+      return {
+        key: 'scheduled',
+        label: 'Scheduled',
+        bg: COLORS.skySoft,
+        color: '#7dd3fc',
+        accent: COLORS.sky,
+      };
     }
     const s = toMinutes(b.startTime);
     const e = toMinutes(b.endTime);
     if (nowMinutes >= s && nowMinutes < e) {
-      return { label: 'LIVE NOW', bg: COLORS.redSoft, color: '#fca5a5' };
+      return {
+        key: 'live',
+        label: 'Happening Now',
+        bg: COLORS.redSoft,
+        color: '#fca5a5',
+        accent: COLORS.red,
+      };
     }
     if (nowMinutes < s) {
       const diff = s - nowMinutes;
       if (diff <= 60) {
-        return { label: `IN ${diff}m`, bg: COLORS.amberSoft, color: '#fcd34d' };
+        return {
+          key: 'soon',
+          label: `Starts in ${diff} min`,
+          bg: COLORS.amberSoft,
+          color: '#fde68a',
+          accent: COLORS.amber,
+        };
       }
-      return { label: 'UPCOMING', bg: COLORS.emeraldSoft, color: '#6ee7b7' };
+      return {
+        key: 'upcoming',
+        label: 'Coming Up',
+        bg: COLORS.emeraldSoft,
+        color: '#6ee7b7',
+        accent: COLORS.emerald,
+      };
     }
-    return { label: 'DONE', bg: 'rgba(100,116,139,0.2)', color: COLORS.textSecondary };
+    return {
+      key: 'done',
+      label: 'Finished',
+      bg: 'rgba(148,163,184,0.16)',
+      color: COLORS.textMuted,
+      accent: COLORS.textMuted,
+    };
   };
 
   const filtered = useMemo(() => {
@@ -57,6 +89,9 @@ const TableScreen = ({
     return (bookings || [])
       .filter((b) => b.date === selectedDate)
       .filter((b) => {
+        if (buildingFilter !== 'All' && shortenBuilding(b.building) !== buildingFilter) {
+          return false;
+        }
         if (!q) return true;
         return (
           (b.room || '').toLowerCase().includes(q) ||
@@ -68,100 +103,95 @@ const TableScreen = ({
         );
       })
       .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
-  }, [bookings, selectedDate, search]);
+  }, [bookings, selectedDate, buildingFilter, search]);
 
   return (
     <View style={styles.container}>
-      {/* Search + Mode Switcher */}
-      <View style={styles.topRow}>
-        <View style={styles.searchBox}>
-          <Ionicons name="search" size={16} color={COLORS.textMuted} />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search room, dept, lecturer…"
-            placeholderTextColor={COLORS.textMuted}
-            style={styles.searchInput}
-          />
-          {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')}>
-              <Ionicons name="close-circle" size={16} color={COLORS.textMuted} />
-            </TouchableOpacity>
-          )}
+      {/* Friendly Building Filter Chips + Simple Cards/List Toggle */}
+      <View style={styles.filterRow}>
+        <View style={styles.buildingPills}>
+          {['All', 'Building 1', 'Building 2'].map((b) => {
+            const active = buildingFilter === b;
+            return (
+              <TouchableOpacity
+                key={b}
+                activeOpacity={0.8}
+                onPress={() => setBuildingFilter(b)}
+                style={[styles.pill, active && styles.pillActive]}
+              >
+                <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                  {b === 'All' ? 'All' : b}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
-        <View style={styles.switcher}>
+        <View style={styles.layoutToggle}>
           <TouchableOpacity
-            onPress={() => setMode('table')}
-            style={[styles.switchBtn, mode === 'table' && styles.switchBtnActive]}
+            activeOpacity={0.8}
+            onPress={() => setLayoutMode('cards')}
+            style={[styles.layoutBtn, layoutMode === 'cards' && styles.layoutBtnActive]}
           >
-            <Ionicons name="grid-outline" size={15} color={mode === 'table' ? '#fff' : COLORS.textSecondary} />
+            <Ionicons
+              name="albums-outline"
+              size={15}
+              color={layoutMode === 'cards' ? '#fff' : COLORS.textMuted}
+            />
+            <Text style={[styles.layoutBtnText, layoutMode === 'cards' && styles.layoutBtnTextActive]}>
+              Cards
+            </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            onPress={() => setMode('cards')}
-            style={[styles.switchBtn, mode === 'cards' && styles.switchBtnActive]}
+            activeOpacity={0.8}
+            onPress={() => setLayoutMode('list')}
+            style={[styles.layoutBtn, layoutMode === 'list' && styles.layoutBtnActive]}
           >
-            <Ionicons name="list-outline" size={16} color={mode === 'cards' ? '#fff' : COLORS.textSecondary} />
+            <Ionicons
+              name="list-outline"
+              size={16}
+              color={layoutMode === 'list' ? '#fff' : COLORS.textMuted}
+            />
+            <Text style={[styles.layoutBtnText, layoutMode === 'list' && styles.layoutBtnTextActive]}>
+              List
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
 
+      {/* Clean Search Bar */}
+      <View style={styles.searchBox}>
+        <Ionicons name="search" size={18} color={COLORS.textMuted} />
+        <TextInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Find a room, lecturer, or department…"
+          placeholderTextColor={COLORS.textMuted}
+          style={styles.searchInput}
+        />
+        {search.length > 0 && (
+          <TouchableOpacity onPress={() => setSearch('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Ionicons name="close-circle" size={19} color={COLORS.textMuted} />
+          </TouchableOpacity>
+        )}
+      </View>
+
       {filtered.length === 0 ? (
         <View style={styles.emptyCard}>
-          <Ionicons name="search-outline" size={30} color={COLORS.textMuted} />
-          <Text style={styles.emptyTitle}>No matching schedule entries</Text>
-          <Text style={styles.emptySub}>Try another date or clear the search filter.</Text>
+          <View style={styles.emptyIconWrap}>
+            <Ionicons name="checkmark-done-outline" size={30} color={COLORS.emerald} />
+          </View>
+          <Text style={styles.emptyTitle}>No rooms booked</Text>
+          <Text style={styles.emptySub}>
+            {search
+              ? 'No bookings match your search. Tap X to clear.'
+              : 'All rooms are free for this day. Try tapping Tomorrow above.'}
+          </Text>
         </View>
-      ) : mode === 'table' ? (
-        <View style={styles.tableCard}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View>
-              {/* Table Header */}
-              <View style={styles.tableHeader}>
-                <Text style={[styles.th, { width: 96 }]}>TIME</Text>
-                <Text style={[styles.th, { width: 120 }]}>ROOM</Text>
-                <Text style={[styles.th, { width: 88 }]}>BUILDING</Text>
-                <Text style={[styles.th, { width: 130 }]}>DEPARTMENT</Text>
-                <Text style={[styles.th, { width: 145 }]}>BOOKED FOR</Text>
-                <Text style={[styles.th, { width: 54 }]}>SEATS</Text>
-                <Text style={[styles.th, { width: 150 }]}>SPECIAL REQ</Text>
-              </View>
-
-              {/* Table Rows */}
-              {filtered.map((b, idx) => (
-                <TouchableOpacity
-                  key={b.id}
-                  activeOpacity={0.75}
-                  onPress={() => onSelectBooking(b)}
-                  style={[styles.tr, idx % 2 === 1 && styles.trAlt]}
-                >
-                  <Text style={[styles.tdTime, { width: 96 }]}>
-                    {b.startTime}–{b.endTime}
-                  </Text>
-                  <Text numberOfLines={1} style={[styles.tdRoom, { width: 120 }]}>
-                    {b.room}
-                  </Text>
-                  <Text numberOfLines={1} style={[styles.td, { width: 88 }]}>
-                    {shortenBuilding(b.building)}
-                  </Text>
-                  <Text numberOfLines={1} style={[styles.td, { width: 130 }]}>
-                    {b.department || '—'}
-                  </Text>
-                  <Text numberOfLines={1} style={[styles.tdGreen, { width: 145 }]}>
-                    {b.bookedFor || '—'}
-                  </Text>
-                  <Text style={[styles.td, { width: 54 }]}>{b.seats || '—'}</Text>
-                  <Text numberOfLines={1} style={[styles.tdAmber, { width: 150 }]}>
-                    {b.specialRequirement || '—'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </ScrollView>
-        </View>
-      ) : (
-        <View style={styles.cardsWrap}>
-          {filtered.map((b) => {
+      ) : layoutMode === 'list' ? (
+        /* Ultra-Clean Compact List (no horizontal scrolling needed!) */
+        <View style={styles.listCard}>
+          {filtered.map((b, idx) => {
             const st = getStatus(b);
             const isReady = readyIds.includes(b.id);
             const bShort = shortenBuilding(b.building);
@@ -169,15 +199,76 @@ const TableScreen = ({
             return (
               <TouchableOpacity
                 key={b.id}
-                activeOpacity={0.85}
+                activeOpacity={0.8}
                 onPress={() => onSelectBooking(b)}
-                style={[styles.card, isReady && styles.cardReady]}
+                style={[styles.listRow, idx > 0 && styles.listRowBorder]}
               >
+                <View style={[styles.statusStrip, { backgroundColor: st.accent }]} />
+                <View style={{ flex: 1, gap: 3 }}>
+                  <View style={styles.listTopLine}>
+                    <Text style={styles.listRoom} numberOfLines={1}>
+                      {b.room}
+                    </Text>
+                    <Text style={styles.listBldg}>{bShort}</Text>
+                  </View>
+                  <Text style={styles.listTime}>
+                    {formatTimeRange12h(b.startTime, b.endTime)}
+                  </Text>
+                  <Text style={styles.listSub} numberOfLines={1}>
+                    {b.department || b.reason || 'Booking'}
+                    {b.seats ? ` · ${b.seats} seats` : ''}
+                  </Text>
+                  {!!b.specialRequirement && (
+                    <Text style={styles.listNote} numberOfLines={1}>
+                      Note: {b.specialRequirement}
+                    </Text>
+                  )}
+                </View>
+
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => onToggleReady(b.id)}
+                  style={[styles.compactCheck, isReady && styles.compactCheckActive]}
+                  accessibilityLabel={isReady ? 'Room ready' : 'Mark room ready'}
+                >
+                  <Ionicons
+                    name={isReady ? 'checkmark' : 'ellipse-outline'}
+                    size={18}
+                    color={isReady ? '#fff' : COLORS.textMuted}
+                  />
+                </TouchableOpacity>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : (
+        /* Spacious, Easy-to-Read Room Cards (Default View!) */
+        <View style={styles.cardsWrap}>
+          {filtered.map((b) => {
+            const st = getStatus(b);
+            const isReady = readyIds.includes(b.id);
+            const bShort = shortenBuilding(b.building);
+            const isDone = st.key === 'done';
+
+            return (
+              <TouchableOpacity
+                key={b.id}
+                activeOpacity={0.88}
+                onPress={() => onSelectBooking(b)}
+                style={[
+                  styles.card,
+                  st.key === 'live' && styles.cardLive,
+                  st.key === 'soon' && styles.cardSoon,
+                  isReady && styles.cardReady,
+                  isDone && !isReady && styles.cardDone,
+                ]}
+              >
+                {/* Row 1: Clear Time + Plain-English Status */}
                 <View style={styles.cardTop}>
-                  <View style={styles.timeBadge}>
-                    <Ionicons name="time-outline" size={13} color={COLORS.primary} />
-                    <Text style={styles.timeBadgeText}>
-                      {b.startTime} – {b.endTime}
+                  <View style={styles.timePill}>
+                    <Ionicons name="time-outline" size={15} color="#a5b4fc" />
+                    <Text style={styles.timeText}>
+                      {formatTimeRange12h(b.startTime, b.endTime)}
                     </Text>
                   </View>
                   <View style={[styles.statusBadge, { backgroundColor: st.bg }]}>
@@ -185,10 +276,13 @@ const TableScreen = ({
                   </View>
                 </View>
 
-                <View style={styles.cardTitleRow}>
+                {/* Row 2: Big Room Name + Building Pill */}
+                <View style={styles.roomRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.cardRoom}>{b.room}</Text>
-                    <Text style={styles.cardDept}>{b.department || b.reason}</Text>
+                    <Text style={styles.cardDept}>
+                      {b.department || b.reason || 'Classroom Booking'}
+                    </Text>
                   </View>
                   <View
                     style={[
@@ -207,25 +301,36 @@ const TableScreen = ({
                   </View>
                 </View>
 
-                <View style={styles.metaStrip}>
-                  <Text numberOfLines={1} style={styles.metaEmail}>
-                    {b.bookedFor || '—'}
-                  </Text>
+                {/* Row 3: Who & Seats */}
+                <View style={styles.infoStrip}>
+                  <View style={styles.infoItem}>
+                    <Ionicons name="person-outline" size={14} color="#6ee7b7" />
+                    <Text numberOfLines={1} style={styles.infoPerson}>
+                      {b.bookedFor || 'SCOT Staff'}
+                    </Text>
+                  </View>
                   <View style={styles.seatsChip}>
-                    <Ionicons name="people-outline" size={13} color={COLORS.primary} />
-                    <Text style={styles.seatsText}>{b.seats || 'Std'}</Text>
+                    <Ionicons name="people-outline" size={14} color="#a5b4fc" />
+                    <Text style={styles.seatsText}>
+                      {b.seats ? `${b.seats} seats` : 'Standard'}
+                    </Text>
                   </View>
                 </View>
 
+                {/* Special Request Alert Box (only when present) */}
                 {!!b.specialRequirement && (
                   <View style={styles.reqBox}>
-                    <Ionicons name="warning-outline" size={14} color={COLORS.amber} />
-                    <Text style={styles.reqText}>{b.specialRequirement}</Text>
+                    <Ionicons name="alert-circle" size={16} color={COLORS.amber} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.reqLabel}>Special Request</Text>
+                      <Text style={styles.reqText}>{b.specialRequirement}</Text>
+                    </View>
                   </View>
                 )}
 
+                {/* Row 4: Big Friendly Action Button */}
                 <View style={styles.cardFooter}>
-                  <Text style={styles.reasonText}>{b.reason}</Text>
+                  <Text style={styles.tapHint}>Tap card for details</Text>
                   <TouchableOpacity
                     activeOpacity={0.8}
                     onPress={() => onToggleReady(b.id)}
@@ -233,11 +338,11 @@ const TableScreen = ({
                   >
                     <Ionicons
                       name={isReady ? 'checkmark-circle' : 'ellipse-outline'}
-                      size={14}
+                      size={18}
                       color={isReady ? '#fff' : COLORS.textSecondary}
                     />
-                    <Text style={[styles.readyBtnText, isReady && { color: '#fff' }]}>
-                      {isReady ? 'Opened' : 'Mark Ready'}
+                    <Text style={[styles.readyBtnText, isReady && styles.readyBtnTextActive]}>
+                      {isReady ? 'Room Ready' : 'Mark Room Ready'}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -251,142 +356,211 @@ const TableScreen = ({
 };
 
 const styles = StyleSheet.create({
-  container: { gap: 10 },
-  topRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  searchBox: {
-    flex: 1,
+  container: { gap: 12 },
+  filterRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
+  },
+  buildingPills: { flexDirection: 'row', gap: 6, flex: 1 },
+  pill: {
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 12,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 13,
-    paddingHorizontal: 11,
-    height: 40,
   },
-  searchInput: { flex: 1, color: COLORS.text, fontSize: 13, outlineStyle: 'none' },
-  switcher: {
+  pillActive: {
+    backgroundColor: COLORS.primaryDark,
+    borderColor: COLORS.primary,
+  },
+  pillText: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '700' },
+  pillTextActive: { color: '#fff' },
+  layoutToggle: {
     flexDirection: 'row',
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 13,
+    borderRadius: 12,
     padding: 3,
-    gap: 3,
+    gap: 2,
   },
-  switchBtn: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 9 },
-  switchBtnActive: { backgroundColor: COLORS.primaryDark },
-  tableCard: {
+  layoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  layoutBtnActive: { backgroundColor: COLORS.surfaceElevated },
+  layoutBtnText: { color: COLORS.textMuted, fontSize: 12, fontWeight: '700' },
+  layoutBtnTextActive: { color: '#fff' },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     backgroundColor: COLORS.surface,
-    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    height: 46,
+  },
+  searchInput: { flex: 1, color: COLORS.text, fontSize: 14, outlineStyle: 'none' },
+  cardsWrap: { gap: 12 },
+  card: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 16,
+    gap: 12,
+  },
+  cardLive: {
+    borderColor: 'rgba(239,68,68,0.55)',
+    backgroundColor: 'rgba(239,68,68,0.08)',
+  },
+  cardSoon: {
+    borderColor: 'rgba(245,158,11,0.5)',
+    backgroundColor: 'rgba(245,158,11,0.07)',
+  },
+  cardReady: {
+    borderColor: 'rgba(16,185,129,0.5)',
+    backgroundColor: 'rgba(16,185,129,0.08)',
+  },
+  cardDone: { opacity: 0.72 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  timePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  timeText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  statusBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99 },
+  statusText: { fontSize: 11.5, fontWeight: '800' },
+  roomRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
+  cardRoom: { color: '#fff', fontSize: 19, fontWeight: '800', letterSpacing: -0.2 },
+  cardDept: { color: COLORS.textSecondary, fontSize: 13.5, marginTop: 2 },
+  bldgPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
+  bldgPillText: { fontSize: 12, fontWeight: '800' },
+  infoStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: COLORS.bg,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  infoItem: { flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 },
+  infoPerson: { color: '#6ee7b7', fontSize: 13, fontWeight: '600', flex: 1 },
+  seatsChip: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  seatsText: { color: COLORS.text, fontSize: 13, fontWeight: '700' },
+  reqBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: COLORS.amberSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(245,158,11,0.35)',
+    borderRadius: 12,
+    padding: 11,
+  },
+  reqLabel: { color: '#fcd34d', fontSize: 11, fontWeight: '800', marginBottom: 2 },
+  reqText: { color: '#fef3c7', fontSize: 13, lineHeight: 18 },
+  cardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 4,
+  },
+  tapHint: { color: COLORS.textMuted, fontSize: 12 },
+  readyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+  },
+  readyBtnActive: {
+    backgroundColor: COLORS.emeraldDark,
+    borderColor: COLORS.emerald,
+  },
+  readyBtnText: { color: COLORS.text, fontSize: 13, fontWeight: '800' },
+  readyBtnTextActive: { color: '#fff' },
+  listCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: COLORS.border,
     overflow: 'hidden',
   },
-  tableHeader: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.surfaceAlt,
-    borderBottomWidth: 1,
-    borderColor: COLORS.border,
-    paddingVertical: 11,
-    paddingHorizontal: 10,
-  },
-  th: { color: COLORS.textSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 0.7 },
-  tr: {
+  listRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 10,
-    borderBottomWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
+    gap: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
   },
-  trAlt: { backgroundColor: 'rgba(255,255,255,0.015)' },
-  tdTime: { color: '#a5b4fc', fontSize: 12, fontWeight: '700' },
-  tdRoom: { color: COLORS.text, fontSize: 12, fontWeight: '700', paddingRight: 8 },
-  td: { color: COLORS.textSecondary, fontSize: 12, paddingRight: 8 },
-  tdGreen: { color: '#6ee7b7', fontSize: 12, paddingRight: 8 },
-  tdAmber: { color: '#fcd34d', fontSize: 12, paddingRight: 8 },
-  cardsWrap: { gap: 10 },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    borderWidth: 1,
+  listRowBorder: {
+    borderTopWidth: 1,
     borderColor: COLORS.border,
-    padding: 14,
-    gap: 10,
   },
-  cardReady: {
-    borderColor: 'rgba(16,185,129,0.45)',
-    backgroundColor: 'rgba(16,185,129,0.07)',
-  },
-  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  timeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+  statusStrip: { width: 4, alignSelf: 'stretch', borderRadius: 4 },
+  listTopLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  listRoom: { color: '#fff', fontSize: 15, fontWeight: '800', flex: 1 },
+  listBldg: { color: COLORS.textMuted, fontSize: 11.5, fontWeight: '700' },
+  listTime: { color: '#a5b4fc', fontSize: 13, fontWeight: '700' },
+  listSub: { color: COLORS.textSecondary, fontSize: 12.5 },
+  listNote: { color: '#fcd34d', fontSize: 12, fontWeight: '600' },
+  compactCheck: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     backgroundColor: COLORS.bg,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 9,
-  },
-  timeBadgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 99 },
-  statusText: { fontSize: 10, fontWeight: '800' },
-  cardTitleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
-  cardRoom: { color: '#fff', fontSize: 16, fontWeight: '800' },
-  cardDept: { color: COLORS.textSecondary, fontSize: 12, marginTop: 2 },
-  bldgPill: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-  bldgPillText: { fontSize: 10, fontWeight: '700' },
-  metaStrip: {
-    flexDirection: 'row',
+    borderColor: COLORS.borderStrong,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(11,17,32,0.65)',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
+    justifyContent: 'center',
   },
-  metaEmail: { color: '#6ee7b7', fontSize: 12, fontWeight: '500', flex: 1, marginRight: 8 },
-  seatsChip: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  seatsText: { color: COLORS.text, fontSize: 12, fontWeight: '700' },
-  reqBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 7,
-    backgroundColor: COLORS.amberSoft,
-    borderRadius: 10,
-    padding: 9,
+  compactCheckActive: {
+    backgroundColor: COLORS.emeraldDark,
+    borderColor: COLORS.emerald,
   },
-  reqText: { color: '#fde68a', fontSize: 12, flex: 1 },
-  cardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  reasonText: { color: COLORS.textMuted, fontSize: 11, fontWeight: '500' },
-  readyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 9,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  readyBtnActive: { backgroundColor: COLORS.emerald, borderColor: '#34d399' },
-  readyBtnText: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '700' },
   emptyCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: COLORS.border,
-    padding: 28,
+    padding: 32,
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
-  emptyTitle: { color: COLORS.text, fontSize: 14, fontWeight: '700' },
-  emptySub: { color: COLORS.textSecondary, fontSize: 12, textAlign: 'center' },
+  emptyIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: COLORS.emeraldSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyTitle: { color: '#fff', fontSize: 17, fontWeight: '800' },
+  emptySub: { color: COLORS.textSecondary, fontSize: 13.5, textAlign: 'center', lineHeight: 20 },
 });
 
 export default TableScreen;
