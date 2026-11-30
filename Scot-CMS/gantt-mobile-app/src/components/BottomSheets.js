@@ -22,9 +22,10 @@ import {
 } from '../utils/exportService';
 import { verifyGanttKey } from '../services/scheduleService';
 import { FIREBASE_PROJECT_ID, isFirebaseConfigured } from '../services/firebase';
+import HandoverKeyTag from './HandoverKeyTag';
 
 /* ── Room Details Modal ──────────────────────────────────────────────────── */
-export const BookingDetailModal = ({ booking, onClose }) => {
+export const BookingDetailModal = ({ booking, isReady = false, onClose }) => {
   if (!booking) return null;
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
@@ -40,6 +41,8 @@ export const BookingDetailModal = ({ booking, onClose }) => {
               <Ionicons name="close" size={20} color={COLORS.textSecondary} />
             </TouchableOpacity>
           </View>
+
+          <HandoverKeyTag handedOver={isReady} />
 
           <View style={styles.gridTwo}>
             <View style={styles.infoBox}>

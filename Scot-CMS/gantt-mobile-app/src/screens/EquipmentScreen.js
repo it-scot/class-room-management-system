@@ -233,7 +233,10 @@ const EquipmentScreen = ({
                         <TouchableOpacity
                           disabled={isSeen}
                           activeOpacity={0.8}
-                          onPress={() => onMarkRead?.(b, 'equipment')}
+                          onPress={(e) => {
+                            e?.stopPropagation?.();
+                            onMarkRead?.(b, 'equipment');
+                          }}
                           style={[styles.readBtn, isSeen && styles.readBtnDone]}
                         >
                           <Ionicons
@@ -250,7 +253,10 @@ const EquipmentScreen = ({
                       <TouchableOpacity
                         disabled={isIssued || isBusy}
                         activeOpacity={0.82}
-                        onPress={() => onMarkIssued?.(b)}
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          onMarkIssued?.(b);
+                        }}
                         style={[styles.issueBtn, { flex: 1 }, isIssued && styles.issueBtnActive]}
                       >
                         {isBusy ? (

@@ -49,6 +49,7 @@ import {
 import GanttScreen from './src/screens/GanttScreen';
 import TableScreen from './src/screens/TableScreen';
 import EquipmentScreen from './src/screens/EquipmentScreen';
+import HandoverKeyTag from './src/components/HandoverKeyTag';
 import {
   BookingDetailModal,
   DownloadsModal,
@@ -206,8 +207,14 @@ function ScotMobileApp() {
   const notifiedRemindersRef = useRef(new Set());
   const alertsEnabledRef = useRef(alertsEnabled);
   const staffNameRef = useRef(staffName);
+  const readyRoomsRef = useRef(readyRoomsByDate);
+  const pendingReadyOpsRef = useRef(new Map()); // id -> { date, ready, ts }
   const syncControllerRef = useRef(null);
   const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    readyRoomsRef.current = readyRoomsByDate;
+  }, [readyRoomsByDate]);
 
   useEffect(() => {
     alertsEnabledRef.current = alertsEnabled;
@@ -393,6 +400,59 @@ function ScotMobileApp() {
         body: `Recorded at ${readTimeStr} by ${who}`,
       });
     }
+  };
+
+  // Batch Mark Multiple Bookings as Read in a single atomic state update (no race conditions!)
+  const handleMarkMultipleBookingsRead = (bookingList = [], bookingType = 'room') => {
+    const unreadItems = (bookingList || []).filter((b) => b?.id && !acknowledgedMap[b.id]);
+    if (unreadItems.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const readTimeStr = format(new Date(), 'h:mm a');
+    const who = staffNameRef.current || 'Campus Staff';
+    const idSet = new Set(unreadItems.map((b) => b.id));
+
+    setAcknowledgedMap((prev) => {
+      const next = { ...prev };
+      unreadItems.forEach((b) => {
+        next[b.id] = { acknowledgedAt: nowIso, staffName: who };
+      });
+      AsyncStorage.setItem(STORAGE_ACK_MAP, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+
+    setAlertFeed((prev) => {
+      const next = prev.map((a) =>
+        a.bookingId && idSet.has(a.bookingId) && !a.read
+          ? { ...a, read: true, readAt: readTimeStr, readBy: who }
+          : a
+      );
+      persistAlertFeed(next);
+      return next;
+    });
+
+    unreadItems.forEach((b) => {
+      const title =
+        bookingType === 'equipment'
+          ? b.itemsSummary || 'Equipment'
+          : `${b.room || 'Room'} (${shortenBuilding(b.building)})`;
+      recordStaffAcknowledgement({
+        bookingId: b.id,
+        bookingType,
+        ackType: 'read',
+        title,
+        date: b.date || selectedDate,
+        startTime: b.startTime || '',
+        endTime: b.endTime || '',
+        staffName: who,
+      });
+    });
+
+    showToast({
+      id: `ack-batch-${Date.now()}`,
+      title: `Marked ${unreadItems.length} ${bookingType === 'equipment' ? 'equipment items' : 'rooms'} as Read`,
+      body: `Recorded at ${readTimeStr} by ${who}`,
+    });
   };
 
   const handleMarkAlertRead = (alert) => {
@@ -626,7 +686,23 @@ function ScotMobileApp() {
       },
       onReadinessSync: (liveByDate) => {
         setReadyRoomsByDate((prev) => {
-          const merged = { ...prev, ...liveByDate };
+          const merged = { ...prev };
+          // Start from Firestore truth per date, then preserve any optimistic writes made in the last 6 seconds
+          const nowTs = Date.now();
+          Object.entries(liveByDate || {}).forEach(([d, ids]) => {
+            merged[d] = [...ids];
+          });
+          for (const [opId, op] of pendingReadyOpsRef.current.entries()) {
+            if (nowTs - op.ts > 6000) {
+              pendingReadyOpsRef.current.delete(opId);
+              continue;
+            }
+            const list = new Set(merged[op.date] || []);
+            if (op.ready) list.add(opId);
+            else list.delete(opId);
+            merged[op.date] = Array.from(list);
+          }
+          readyRoomsRef.current = merged;
           AsyncStorage.setItem(STORAGE_READY_ROOMS, JSON.stringify(merged)).catch(() => {});
           return merged;
         });
@@ -711,18 +787,23 @@ function ScotMobileApp() {
     const id = booking?.id || bookingOrId;
     if (!id) return;
 
-    let nextIsReady = false;
-    setReadyRoomsByDate((prev) => {
-      const dayList = prev[selectedDate] || [];
-      nextIsReady = !dayList.includes(id);
-      const nextDay = nextIsReady ? [...dayList, id] : dayList.filter((x) => x !== id);
-      const nextAll = { ...prev, [selectedDate]: nextDay };
-      AsyncStorage.setItem(STORAGE_READY_ROOMS, JSON.stringify(nextAll)).catch(() => {});
-      return nextAll;
-    });
+    const targetDate = booking?.date || selectedDate;
+    const currentDayList = readyRoomsRef.current[targetDate] || [];
+    const nextIsReady = !currentDayList.includes(id);
+
+    // Track optimistic write so concurrent snapshots during multi-taps never revert it
+    pendingReadyOpsRef.current.set(id, { date: targetDate, ready: nextIsReady, ts: Date.now() });
+
+    const nextDay = nextIsReady
+      ? Array.from(new Set([...currentDayList, id]))
+      : currentDayList.filter((x) => x !== id);
+    const nextAll = { ...readyRoomsRef.current, [targetDate]: nextDay };
+    readyRoomsRef.current = nextAll;
+    setReadyRoomsByDate(nextAll);
+    AsyncStorage.setItem(STORAGE_READY_ROOMS, JSON.stringify(nextAll)).catch(() => {});
 
     const who = staffNameRef.current || 'Campus Staff';
-    setRoomReadyInFirestore(id, booking?.date || selectedDate, nextIsReady, who);
+    setRoomReadyInFirestore(id, targetDate, nextIsReady, who);
 
     if (nextIsReady && booking) {
       handleMarkBookingRead(booking, 'room', true);
@@ -731,7 +812,7 @@ function ScotMobileApp() {
         bookingType: 'room',
         ackType: 'room_ready',
         title: `${booking.room || 'Room'} (${shortenBuilding(booking.building)})`,
-        date: booking.date || selectedDate,
+        date: targetDate,
         startTime: booking.startTime || '',
         endTime: booking.endTime || '',
         staffName: who,
@@ -1151,6 +1232,7 @@ function ScotMobileApp() {
                     <Text style={styles.reminderItems}>
                       {rem.room} · {shortenBuilding(rem.building)}
                     </Text>
+                    <HandoverKeyTag handedOver={false} compact />
                     <Text style={styles.reminderMeta}>
                       {rem.department || rem.reason || 'Scheduled Class'}
                       {rem.seats ? ` · ${rem.seats} seats` : ''}
@@ -1369,6 +1451,7 @@ function ScotMobileApp() {
             acknowledgedMap={acknowledgedMap}
             onToggleReady={toggleReadyRoom}
             onMarkRead={handleMarkBookingRead}
+            onMarkAllRead={(list) => handleMarkMultipleBookingsRead(list, 'room')}
             onSelectBooking={setSelectedBooking}
           />
         )}
@@ -1446,6 +1529,9 @@ function ScotMobileApp() {
       {/* Modals */}
       <BookingDetailModal
         booking={selectedBooking}
+        isReady={Boolean(
+          selectedBooking && (readyRoomsByDate[selectedBooking.date] || []).includes(selectedBooking.id)
+        )}
         onClose={() => setSelectedBooking(null)}
       />
       <DownloadsModal

@@ -14,6 +14,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
 import { COLORS, formatTimeRange12h, shortenBuilding } from '../theme/colors';
+import HandoverKeyTag from '../components/HandoverKeyTag';
 
 const formatAckTime = (isoStr) => {
   if (!isoStr) return '';
@@ -39,6 +40,7 @@ const TableScreen = ({
   acknowledgedMap = {},
   onToggleReady,
   onMarkRead,
+  onMarkAllRead,
   onSelectBooking,
 }) => {
   const [search, setSearch] = useState('');
@@ -117,6 +119,11 @@ const TableScreen = ({
       .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
   }, [bookings, selectedDate, buildingFilter, search]);
 
+  const unreadFiltered = useMemo(
+    () => filtered.filter((b) => !acknowledgedMap[b.id] && !readyIds.includes(b.id)),
+    [filtered, acknowledgedMap, readyIds]
+  );
+
   return (
     <View style={styles.container}>
       {/* Friendly Building Filter Chips + Simple Cards/List Toggle */}
@@ -188,6 +195,23 @@ const TableScreen = ({
         )}
       </View>
 
+      {/* Batch Quick Action when multiple unread rooms exist */}
+      {unreadFiltered.length > 1 && onMarkAllRead && (
+        <View style={styles.batchBar}>
+          <Text style={styles.batchText}>
+            {unreadFiltered.length} rooms awaiting read confirmation
+          </Text>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => onMarkAllRead(unreadFiltered)}
+            style={styles.batchBtn}
+          >
+            <Ionicons name="checkmark-done" size={15} color="#fff" />
+            <Text style={styles.batchBtnText}>Mark All Read</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {filtered.length === 0 ? (
         <View style={styles.emptyCard}>
           <View style={styles.emptyIconWrap}>
@@ -201,22 +225,25 @@ const TableScreen = ({
           </Text>
         </View>
       ) : layoutMode === 'list' ? (
-        /* Ultra-Clean Compact List (no horizontal scrolling needed!) */
+        /* Ultra-Clean Compact List (sibling touch targets prevent event bubbling!) */
         <View style={styles.listCard}>
           {filtered.map((b, idx) => {
             const st = getStatus(b);
             const isReady = readyIds.includes(b.id);
+            const isSeen = Boolean(acknowledgedMap[b.id]) || isReady;
             const bShort = shortenBuilding(b.building);
 
             return (
-              <TouchableOpacity
+              <View
                 key={b.id}
-                activeOpacity={0.8}
-                onPress={() => onSelectBooking(b)}
                 style={[styles.listRow, idx > 0 && styles.listRowBorder]}
               >
                 <View style={[styles.statusStrip, { backgroundColor: st.accent }]} />
-                <View style={{ flex: 1, gap: 3 }}>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => onSelectBooking(b)}
+                  style={{ flex: 1, gap: 4 }}
+                >
                   <View style={styles.listTopLine}>
                     <Text style={styles.listRoom} numberOfLines={1}>
                       {b.room}
@@ -226,6 +253,7 @@ const TableScreen = ({
                   <Text style={styles.listTime}>
                     {formatTimeRange12h(b.startTime, b.endTime)}
                   </Text>
+                  <HandoverKeyTag handedOver={isReady} compact />
                   <Text style={styles.listSub} numberOfLines={1}>
                     {b.department || b.reason || 'Booking'}
                     {b.seats ? ` · ${b.seats} seats` : ''}
@@ -235,38 +263,61 @@ const TableScreen = ({
                       Note: {b.specialRequirement}
                     </Text>
                   )}
-                </View>
-
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => onToggleReady(b)}
-                  style={[styles.compactCheck, isReady && styles.compactCheckActive]}
-                  accessibilityLabel={isReady ? 'Room ready' : 'Mark room ready'}
-                >
-                  <Ionicons
-                    name={isReady ? 'checkmark' : 'ellipse-outline'}
-                    size={18}
-                    color={isReady ? '#fff' : COLORS.textMuted}
-                  />
                 </TouchableOpacity>
-              </TouchableOpacity>
+
+                <View style={{ gap: 6, alignItems: 'center' }}>
+                  <TouchableOpacity
+                    disabled={isSeen}
+                    activeOpacity={0.8}
+                    onPress={(e) => {
+                      e?.stopPropagation?.();
+                      onMarkRead?.(b, 'room');
+                    }}
+                    style={[styles.compactReadBtn, isSeen && styles.compactReadBtnDone]}
+                    accessibilityLabel={isSeen ? 'Seen' : 'Mark as read'}
+                  >
+                    <Ionicons
+                      name={isSeen ? 'checkmark-done' : 'eye-outline'}
+                      size={16}
+                      color={isSeen ? '#6ee7b7' : '#c7d2fe'}
+                    />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={(e) => {
+                      e?.stopPropagation?.();
+                      onToggleReady(b);
+                    }}
+                    style={[styles.compactCheck, isReady && styles.compactCheckActive]}
+                    accessibilityLabel={isReady ? 'Room ready' : 'Mark room ready'}
+                  >
+                    <Ionicons
+                      name={isReady ? 'checkmark' : 'ellipse-outline'}
+                      size={18}
+                      color={isReady ? '#fff' : COLORS.textMuted}
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
             );
           })}
         </View>
       ) : (
-        /* Spacious, Easy-to-Read Room Cards (Default View!) */
+        /* Spacious, Easy-to-Read Room Cards (non-nested action buttons so tapping multiple cards works 100%!) */
         <View style={styles.cardsWrap}>
           {filtered.map((b) => {
             const st = getStatus(b);
             const isReady = readyIds.includes(b.id);
             const bShort = shortenBuilding(b.building);
             const isDone = st.key === 'done';
+            const ack = acknowledgedMap[b.id];
+            const isSeen = Boolean(ack) || isReady;
+            const seenTime = formatAckTime(ack?.acknowledgedAt);
 
             return (
-              <TouchableOpacity
+              <View
                 key={b.id}
-                activeOpacity={0.88}
-                onPress={() => onSelectBooking(b)}
                 style={[
                   styles.card,
                   st.key === 'live' && styles.cardLive,
@@ -275,112 +326,121 @@ const TableScreen = ({
                   isDone && !isReady && styles.cardDone,
                 ]}
               >
-                {/* Row 1: Clear Time + Plain-English Status */}
-                <View style={styles.cardTop}>
-                  <View style={styles.timePill}>
-                    <Ionicons name="time-outline" size={15} color="#a5b4fc" />
-                    <Text style={styles.timeText}>
-                      {formatTimeRange12h(b.startTime, b.endTime)}
-                    </Text>
+                {/* Tappable Card Body -> Opens Room Details */}
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => onSelectBooking(b)}
+                  style={{ gap: 11 }}
+                >
+                  {/* Row 1: Clear Time + Plain-English Status */}
+                  <View style={styles.cardTop}>
+                    <View style={styles.timePill}>
+                      <Ionicons name="time-outline" size={15} color="#a5b4fc" />
+                      <Text style={styles.timeText}>
+                        {formatTimeRange12h(b.startTime, b.endTime)}
+                      </Text>
+                    </View>
+                    <View style={[styles.statusBadge, { backgroundColor: st.bg }]}>
+                      <Text style={[styles.statusText, { color: st.color }]}>{st.label}</Text>
+                    </View>
                   </View>
-                  <View style={[styles.statusBadge, { backgroundColor: st.bg }]}>
-                    <Text style={[styles.statusText, { color: st.color }]}>{st.label}</Text>
-                  </View>
-                </View>
 
-                {/* Row 2: Big Room Name + Building Pill */}
-                <View style={styles.roomRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.cardRoom}>{b.room}</Text>
-                    <Text style={styles.cardDept}>
-                      {b.department || b.reason || 'Classroom Booking'}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.bldgPill,
-                      { backgroundColor: bShort === 'Building 1' ? COLORS.skySoft : COLORS.violetSoft },
-                    ]}
-                  >
-                    <Text
+                  {/* Row 2: Big Room Name + Building Pill */}
+                  <View style={styles.roomRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.cardRoom}>{b.room}</Text>
+                      <Text style={styles.cardDept}>
+                        {b.department || b.reason || 'Classroom Booking'}
+                      </Text>
+                    </View>
+                    <View
                       style={[
-                        styles.bldgPillText,
-                        { color: bShort === 'Building 1' ? '#7dd3fc' : '#c4b5fd' },
+                        styles.bldgPill,
+                        { backgroundColor: bShort === 'Building 1' ? COLORS.skySoft : COLORS.violetSoft },
                       ]}
                     >
-                      {bShort}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Row 3: Who & Seats */}
-                <View style={styles.infoStrip}>
-                  <View style={styles.infoItem}>
-                    <Ionicons name="person-outline" size={14} color="#6ee7b7" />
-                    <Text numberOfLines={1} style={styles.infoPerson}>
-                      {b.bookedFor || 'SCOT Staff'}
-                    </Text>
-                  </View>
-                  <View style={styles.seatsChip}>
-                    <Ionicons name="people-outline" size={14} color="#a5b4fc" />
-                    <Text style={styles.seatsText}>
-                      {b.seats ? `${b.seats} seats` : 'Standard'}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Special Request Alert Box (only when present) */}
-                {!!b.specialRequirement && (
-                  <View style={styles.reqBox}>
-                    <Ionicons name="alert-circle" size={16} color={COLORS.amber} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.reqLabel}>Special Request</Text>
-                      <Text style={styles.reqText}>{b.specialRequirement}</Text>
+                      <Text
+                        style={[
+                          styles.bldgPillText,
+                          { color: bShort === 'Building 1' ? '#7dd3fc' : '#c4b5fd' },
+                        ]}
+                      >
+                        {bShort}
+                      </Text>
                     </View>
                   </View>
-                )}
 
-                {/* Row 4: Mark as Read + Mark Room Ready (Live Staff Accountability) */}
-                {(() => {
-                  const ack = acknowledgedMap[b.id];
-                  const isSeen = Boolean(ack) || isReady;
-                  const seenTime = formatAckTime(ack?.acknowledgedAt);
-                  return (
-                    <View style={styles.cardFooter}>
-                      <TouchableOpacity
-                        disabled={isSeen}
-                        activeOpacity={0.8}
-                        onPress={() => onMarkRead?.(b, 'room')}
-                        style={[styles.readBtn, isSeen && styles.readBtnDone]}
-                      >
-                        <Ionicons
-                          name={isSeen ? 'checkmark-done' : 'eye-outline'}
-                          size={16}
-                          color={isSeen ? '#6ee7b7' : '#a5b4fc'}
-                        />
-                        <Text style={[styles.readBtnText, isSeen && styles.readBtnTextDone]}>
-                          {isSeen ? (seenTime ? `Seen · ${seenTime}` : 'Seen') : 'Mark as Read'}
-                        </Text>
-                      </TouchableOpacity>
+                  {/* Animated "Handover Class Key" Tagline */}
+                  <HandoverKeyTag handedOver={isReady} />
 
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={() => onToggleReady(b)}
-                        style={[styles.readyBtn, isReady && styles.readyBtnActive]}
-                      >
-                        <Ionicons
-                          name={isReady ? 'checkmark-circle' : 'ellipse-outline'}
-                          size={18}
-                          color={isReady ? '#fff' : COLORS.textSecondary}
-                        />
-                        <Text style={[styles.readyBtnText, isReady && styles.readyBtnTextActive]}>
-                          {isReady ? 'Room Ready' : 'Mark Ready'}
-                        </Text>
-                      </TouchableOpacity>
+                  {/* Row 3: Who & Seats */}
+                  <View style={styles.infoStrip}>
+                    <View style={styles.infoItem}>
+                      <Ionicons name="person-outline" size={14} color="#6ee7b7" />
+                      <Text numberOfLines={1} style={styles.infoPerson}>
+                        {b.bookedFor || 'SCOT Staff'}
+                      </Text>
                     </View>
-                  );
-                })()}
-              </TouchableOpacity>
+                    <View style={styles.seatsChip}>
+                      <Ionicons name="people-outline" size={14} color="#a5b4fc" />
+                      <Text style={styles.seatsText}>
+                        {b.seats ? `${b.seats} seats` : 'Standard'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Special Request Alert Box (only when present) */}
+                  {!!b.specialRequirement && (
+                    <View style={styles.reqBox}>
+                      <Ionicons name="alert-circle" size={16} color={COLORS.amber} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.reqLabel}>Special Request</Text>
+                        <Text style={styles.reqText}>{b.specialRequirement}</Text>
+                      </View>
+                    </View>
+                  )}
+                </TouchableOpacity>
+
+                {/* Row 4: Isolated Action Footer (Zero event bubbling!) */}
+                <View style={styles.cardFooter}>
+                  <TouchableOpacity
+                    disabled={isSeen}
+                    activeOpacity={0.8}
+                    onPress={(e) => {
+                      e?.stopPropagation?.();
+                      onMarkRead?.(b, 'room');
+                    }}
+                    style={[styles.readBtn, isSeen && styles.readBtnDone]}
+                  >
+                    <Ionicons
+                      name={isSeen ? 'checkmark-done' : 'eye-outline'}
+                      size={16}
+                      color={isSeen ? '#6ee7b7' : '#c7d2fe'}
+                    />
+                    <Text style={[styles.readBtnText, isSeen && styles.readBtnTextDone]}>
+                      {isSeen ? (seenTime ? `Seen · ${seenTime}` : 'Seen') : 'Mark as Read'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={(e) => {
+                      e?.stopPropagation?.();
+                      onToggleReady(b);
+                    }}
+                    style={[styles.readyBtn, isReady && styles.readyBtnActive]}
+                  >
+                    <Ionicons
+                      name={isReady ? 'checkmark-circle' : 'ellipse-outline'}
+                      size={18}
+                      color={isReady ? '#fff' : COLORS.textSecondary}
+                    />
+                    <Text style={[styles.readyBtnText, isReady && styles.readyBtnTextActive]}>
+                      {isReady ? 'Room Ready' : 'Mark Ready'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
             );
           })}
         </View>
@@ -578,6 +638,43 @@ const styles = StyleSheet.create({
   listTime: { color: '#a5b4fc', fontSize: 13, fontWeight: '700' },
   listSub: { color: COLORS.textSecondary, fontSize: 12.5 },
   listNote: { color: '#fcd34d', fontSize: 12, fontWeight: '600' },
+  compactReadBtn: {
+    width: 38,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(99,102,241,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compactReadBtnDone: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderColor: 'rgba(16,185,129,0.4)',
+  },
+  batchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(99,102,241,0.35)',
+    borderRadius: 14,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+  },
+  batchText: { color: '#e0e7ff', fontSize: 12.5, fontWeight: '700', flex: 1 },
+  batchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.primaryDark,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  batchBtnText: { color: '#fff', fontSize: 12, fontWeight: '800' },
   compactCheck: {
     width: 40,
     height: 40,
