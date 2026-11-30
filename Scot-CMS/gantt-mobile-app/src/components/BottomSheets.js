@@ -199,7 +199,7 @@ export const DownloadsModal = ({ visible, onClose, selectedDate, bookings, equip
   );
 };
 
-/* ── Notifications Modal ─────────────────────────────────────────────────── */
+/* ── Innovative Staff Alerts & Read Tracker Modal ────────────────────────── */
 export const NotificationsModal = ({
   visible,
   onClose,
@@ -207,414 +207,690 @@ export const NotificationsModal = ({
   onToggleAlerts,
   onTestAlert,
   alertFeed,
-}) => (
-  <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-    <View style={styles.backdrop}>
-      <View style={[styles.sheet, { maxHeight: '80%' }]}>
-        <View style={styles.grabber} />
-        <View style={styles.sheetHeader}>
-          <View>
-            <Text style={styles.sheetTitle}>Alerts & Reminders</Text>
-            <Text style={styles.sheetSub}>Instant alerts when bookings change</Text>
-          </View>
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-            <Ionicons name="close" size={20} color={COLORS.textSecondary} />
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.notifControl}>
-          <Text style={styles.notifLabel}>
-            {alertsEnabled ? 'Alerts are ON' : 'Alerts are Muted'}
-          </Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {alertsEnabled && (
-              <TouchableOpacity onPress={onTestAlert} style={styles.testBtn}>
-                <Text style={styles.testBtnText}>Test</Text>
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity
-              onPress={onToggleAlerts}
-              style={[styles.togglePill, alertsEnabled && styles.togglePillOn]}
-            >
-              <Text style={styles.togglePillText}>{alertsEnabled ? 'Mute' : 'Turn On'}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <ScrollView style={{ maxHeight: 300 }} contentContainerStyle={{ gap: 9 }}>
-          {alertFeed.length === 0 ? (
-            <Text style={styles.emptyFeed}>
-              No alerts yet. New bookings and 3-hour equipment reminders will show up here automatically.
-            </Text>
-          ) : (
-            alertFeed.map((a) => (
-              <View key={a.id} style={styles.feedItem}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                  <Text style={styles.feedTitle}>{a.title}</Text>
-                  <Text style={styles.feedTime}>{a.time}</Text>
-                </View>
-                <Text style={styles.feedBody}>{a.body}</Text>
-              </View>
-            ))
-          )}
-        </ScrollView>
-      </View>
-    </View>
-  </Modal>
-);
-
-/* ── App Status & Connection Modal (Plain English, Admin Settings Tucked Away) ── */
-export const LiveDatabaseModal = ({
-  visible,
-  onClose,
-  connectionMode,
-  syncStatus,
-  lastSyncedAt,
-  roomsCount = 0,
-  equipmentCount = 0,
-  onReconnect,
-  portalUrl,
-  apiKey,
-  onSave,
+            staffName = 'Campus Staff',
+            onUpdateStaffName,
+            onMarkAlertRead,
+            onMarkAllRead,
+            onOpenAlert,
 }) => {
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [urlInput, setUrlInput] = useState(portalUrl);
-  const [keyInput, setKeyInput] = useState(apiKey);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const [tab, setTab] = useState('unread'); // 'unread' | 'all'
+            const [editingName, setEditingName] = useState(false);
+            const [nameDraft, setNameDraft] = useState(staffName);
 
   useEffect(() => {
     if (visible) {
-      setUrlInput(portalUrl);
-      setKeyInput(apiKey);
-      setErr('');
-      setShowAdvanced(false);
+              setNameDraft(staffName);
+            setEditingName(false);
     }
-  }, [visible, portalUrl, apiKey]);
+  }, [visible, staffName]);
 
-  const handleSave = async () => {
-    setErr('');
-    if (!keyInput.trim()) {
-      onSave({ portalUrl: urlInput.trim(), apiKey: '' });
-      onClose();
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = await verifyGanttKey(urlInput, keyInput);
-      onSave({
-        portalUrl: urlInput.trim().replace(/\/+$/, ''),
-        apiKey: keyInput.trim(),
-        buildings: res.buildings,
-      });
-      onClose();
-    } catch (e) {
-      setErr(e.message || 'Could not verify server connection.');
-    } finally {
-      setBusy(false);
-    }
+  const unreadList = (alertFeed || []).filter((a) => !a.read);
+            const visibleFeed = tab === 'unread' ? unreadList : (alertFeed || []);
+
+  const saveName = () => {
+    const cleaned = String(nameDraft || '').trim() || 'Campus Staff';
+            onUpdateStaffName?.(cleaned);
+            setEditingName(false);
   };
 
-  const isDirectDb = connectionMode === 'firestore';
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={[styles.sheet, { maxHeight: '85%' }]}>
-          <View style={styles.grabber} />
-          <View style={styles.sheetHeader}>
-            <View>
-              <Text style={styles.sheetTitle}>Live Connection</Text>
-              <Text style={styles.sheetSub}>Automatic real-time schedule updates</Text>
-            </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={20} color={COLORS.textSecondary} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView contentContainerStyle={{ gap: 12 }}>
-            <View
-              style={[
-                styles.dbStatusCard,
-                isDirectDb ? styles.dbStatusCardLive : styles.dbStatusCardFallback,
-              ]}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Ionicons
-                  name={isDirectDb ? 'checkmark-circle' : 'sync-circle'}
-                  size={22}
-                  color={isDirectDb ? COLORS.emerald : COLORS.amber}
-                />
-                <Text style={styles.dbStatusTitle}>
-                  {isDirectDb
-                    ? 'Connected Live to Database'
-                    : syncStatus === 'api-live'
-                    ? 'Connected Live (Backup Mode)'
-                    : 'Connecting…'}
-                </Text>
-              </View>
-              <Text style={styles.dbStatusDesc}>
-                {isDirectDb
-                  ? 'Everything updates automatically as soon as someone books or cancels a room or equipment.'
-                  : 'Schedules are updating automatically. Ask IT to deploy Firestore rules for instant push mode.'}
-              </Text>
-            </View>
-
-            <View style={styles.gridTwo}>
-              <View style={styles.infoBox}>
-                <Text style={styles.infoLabel}>LOADED SCHEDULE</Text>
-                <Text style={styles.infoVal}>
-                  {roomsCount} Rooms · {equipmentCount} Gear
-                </Text>
-              </View>
-              <View style={styles.infoBox}>
-                <Text style={styles.infoLabel}>LAST UPDATED</Text>
-                <Text style={[styles.infoVal, { color: '#6ee7b7' }]}>
-                  {lastSyncedAt ? lastSyncedAt.toLocaleTimeString() : 'Just now'}
-                </Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              onPress={() => {
-                onReconnect?.();
-                onClose();
-              }}
-              style={styles.saveBtn}
-            >
-              <Text style={styles.saveBtnText}>Refresh Now</Text>
-            </TouchableOpacity>
-
-            {/* Tucked away for IT / Admin only */}
-            <TouchableOpacity
-              onPress={() => setShowAdvanced((v) => !v)}
-              style={styles.advancedToggle}
-            >
-              <Text style={styles.advancedToggleText}>
-                IT & Admin Settings ({isFirebaseConfigured ? FIREBASE_PROJECT_ID : 'Offline'})
-              </Text>
-              <Ionicons
-                name={showAdvanced ? 'chevron-up' : 'chevron-down'}
-                size={16}
-                color={COLORS.textMuted}
-              />
-            </TouchableOpacity>
-
-            {showAdvanced && (
-              <View style={{ gap: 10 }}>
-                {!!err && (
-                  <View style={styles.errBox}>
-                    <Text style={styles.errText}>{err}</Text>
+            return (
+            <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+              <View style={styles.backdrop}>
+                <View style={[styles.sheet, { maxHeight: '86%' }]}>
+                  <View style={styles.grabber} />
+                  <View style={styles.sheetHeader}>
+                    <View>
+                      <Text style={styles.sheetTitle}>Alerts & Read Tracker</Text>
+                      <Text style={styles.sheetSub}>
+                        30-min room & equipment reminders · Tracked live
+                      </Text>
+                    </View>
+                    <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+                      <Ionicons name="close" size={20} color={COLORS.textSecondary} />
+                    </TouchableOpacity>
                   </View>
-                )}
-                <View>
-                  <Text style={styles.inputLabel}>EMAIL SERVER URL</Text>
-                  <TextInput
-                    value={urlInput}
-                    onChangeText={setUrlInput}
-                    placeholder="https://class-room-management-system.vercel.app"
-                    placeholderTextColor={COLORS.textMuted}
-                    autoCapitalize="none"
-                    style={styles.input}
-                  />
-                </View>
-                <View>
-                  <Text style={styles.inputLabel}>SERVER KEY</Text>
-                  <TextInput
-                    value={keyInput}
-                    onChangeText={setKeyInput}
-                    placeholder="scot_gantt_..."
-                    placeholderTextColor={COLORS.textMuted}
-                    autoCapitalize="none"
-                    secureTextEntry
-                    style={styles.input}
-                  />
-                </View>
-                <TouchableOpacity
-                  disabled={busy}
-                  onPress={handleSave}
-                  style={[styles.saveBtn, { backgroundColor: COLORS.surfaceElevated }]}
-                >
-                  {busy ? (
-                    <ActivityIndicator color="#fff" size="small" />
-                  ) : (
-                    <Text style={styles.saveBtnText}>Save IT Settings</Text>
-                  )}
+
+          {/* Optional 1-Tap Staff Identity Badge (Zero Login — helps supervisors see who marked read!) */}
+          <View style={styles.staffIdCard}>
+            {editingName ? (
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <TextInput
+                  value={nameDraft}
+                  onChangeText={setNameDraft}
+                  placeholder="Your name (e.g. Kamal - Support)"
+                  placeholderTextColor={COLORS.textMuted}
+                  style={[styles.input, { flex: 1, paddingVertical: 9 }]}
+                  autoFocus
+                  onSubmitEditing={saveName}
+                />
+                <TouchableOpacity onPress={saveName} style={styles.staffSaveBtn}>
+                  <Text style={styles.staffSaveText}>Save</Text>
                 </TouchableOpacity>
               </View>
+            ) : (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => setEditingName(true)}
+                style={styles.staffIdRow}
+              >
+                <View style={styles.staffAvatar}>
+                  <Ionicons name="person" size={15} color="#a5b4fc" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.staffIdLabel}>ON DUTY (FOR READ TRACKING)</Text>
+                  <Text style={styles.staffIdValue}>{staffName}</Text>
+                </View>
+                <Text style={styles.staffEditLink}>Change</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* Alert Sound/Push Controls */}
+          <View style={styles.notifControl}>
+            <Text style={styles.notifLabel}>
+              {alertsEnabled ? 'Alerts are ON' : 'Alerts are Muted'}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {alertsEnabled && (
+                <TouchableOpacity onPress={onTestAlert} style={styles.testBtn}>
+                  <Text style={styles.testBtnText}>Test Sound</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                onPress={onToggleAlerts}
+                style={[styles.togglePill, alertsEnabled && styles.togglePillOn]}
+              >
+                <Text style={styles.togglePillText}>{alertsEnabled ? 'Mute' : 'Turn On'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Filter Tabs (Unread vs All) + Mark All Read */}
+          <View style={styles.inboxBar}>
+            <View style={styles.inboxTabs}>
+              <TouchableOpacity
+                onPress={() => setTab('unread')}
+                style={[styles.inboxTab, tab === 'unread' && styles.inboxTabActive]}
+              >
+                <Text style={[styles.inboxTabText, tab === 'unread' && styles.inboxTabTextActive]}>
+                  Unread ({unreadList.length})
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setTab('all')}
+                style={[styles.inboxTab, tab === 'all' && styles.inboxTabActive]}
+              >
+                <Text style={[styles.inboxTabText, tab === 'all' && styles.inboxTabTextActive]}>
+                  All ({(alertFeed || []).length})
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {unreadList.length > 0 && (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={onMarkAllRead}
+                style={styles.markAllBtn}
+              >
+                <Ionicons name="checkmark-done" size={15} color="#6ee7b7" />
+                <Text style={styles.markAllText}>Mark All Read</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* Alert List */}
+          <ScrollView style={{ maxHeight: 290 }} contentContainerStyle={{ gap: 9 }}>
+            {visibleFeed.length === 0 ? (
+              <View style={{ alignItems: 'center', paddingVertical: 26, gap: 6 }}>
+                <Ionicons name="checkmark-done-circle-outline" size={32} color={COLORS.emerald} />
+                <Text style={styles.emptyFeedTitle}>
+                  {tab === 'unread' ? 'All caught up!' : 'No alerts yet'}
+                </Text>
+                <Text style={styles.emptyFeed}>
+                  {tab === 'unread'
+                    ? 'Every booking reminder has been marked as read.'
+                    : '30-min room alerts and equipment reminders will appear here automatically.'}
+                </Text>
+              </View>
+            ) : (
+              visibleFeed.map((a) => {
+                const isEq = a.category === 'equipment' || a.targetTab === 'equipment';
+                const isUrgent = Boolean(a.urgent);
+                return (
+                  <View
+                    key={a.id}
+                    style={[
+                      styles.feedItem,
+                      !a.read && styles.feedItemUnread,
+                      !a.read && isUrgent && styles.feedItemUrgent,
+                    ]}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+                      <View
+                        style={[
+                          styles.feedIcon,
+                          {
+                            backgroundColor: isUrgent
+                              ? COLORS.amberSoft
+                              : isEq
+                              ? COLORS.cyanSoft
+                              : COLORS.primarySoft,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={isEq ? 'construct' : isUrgent ? 'alarm' : 'calendar'}
+                          size={16}
+                          color={isUrgent ? '#fcd34d' : isEq ? '#67e8f9' : '#a5b4fc'}
+                        />
+                      </View>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6 }}>
+                          <Text style={styles.feedTitle}>{a.title}</Text>
+                          <Text style={styles.feedTime}>{a.time}</Text>
+                        </View>
+                        <Text style={styles.feedBody}>{a.body}</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.feedActions}>
+                      {a.read ? (
+                        <View style={styles.readDonePill}>
+                          <Ionicons name="checkmark-done" size={14} color="#6ee7b7" />
+                          <Text style={styles.readDoneText}>
+                            Read{a.readAt ? ` at ${a.readAt}` : ''}
+                            {a.readBy ? ` · ${a.readBy}` : ''}
+                          </Text>
+                        </View>
+                      ) : (
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          onPress={() => onMarkAlertRead?.(a)}
+                          style={styles.markReadItemBtn}
+                        >
+                          <Ionicons name="checkmark-done" size={15} color="#fff" />
+                          <Text style={styles.markReadItemText}>Mark as Read</Text>
+                        </TouchableOpacity>
+                      )}
+
+                      {!!a.targetDate && (
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          onPress={() => {
+                            onOpenAlert?.(a);
+                            onClose();
+                          }}
+                          style={styles.openItemBtn}
+                        >
+                          <Text style={styles.openItemText}>View</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </View>
+                );
+              })
             )}
           </ScrollView>
         </View>
       </View>
-    </Modal>
-  );
+            </Modal>
+            );
 };
 
-export const ApiKeySettingsModal = LiveDatabaseModal;
+            /* ── App Status & Connection Modal (Plain English, Admin Settings Tucked Away) ── */
+            export const LiveDatabaseModal = ({
+              visible,
+              onClose,
+              connectionMode,
+              syncStatus,
+              lastSyncedAt,
+              roomsCount = 0,
+              equipmentCount = 0,
+              onReconnect,
+              portalUrl,
+              apiKey,
+              onSave,
+}) => {
+  const [showAdvanced, setShowAdvanced] = useState(false);
+            const [urlInput, setUrlInput] = useState(portalUrl);
+            const [keyInput, setKeyInput] = useState(apiKey);
+            const [busy, setBusy] = useState(false);
+            const [err, setErr] = useState('');
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.72)',
-    justifyContent: 'flex-end',
+  useEffect(() => {
+    if (visible) {
+              setUrlInput(portalUrl);
+            setKeyInput(apiKey);
+            setErr('');
+            setShowAdvanced(false);
+    }
+  }, [visible, portalUrl, apiKey]);
+
+  const handleSave = async () => {
+              setErr('');
+            if (!keyInput.trim()) {
+              onSave({ portalUrl: urlInput.trim(), apiKey: '' });
+            onClose();
+            return;
+    }
+            setBusy(true);
+            try {
+      const res = await verifyGanttKey(urlInput, keyInput);
+            onSave({
+              portalUrl: urlInput.trim().replace(/\/+$/, ''),
+            apiKey: keyInput.trim(),
+            buildings: res.buildings,
+      });
+            onClose();
+    } catch (e) {
+              setErr(e.message || 'Could not verify server connection.');
+    } finally {
+              setBusy(false);
+    }
+  };
+
+            const isDirectDb = connectionMode === 'firestore';
+
+            return (
+            <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+              <View style={styles.backdrop}>
+                <View style={[styles.sheet, { maxHeight: '85%' }]}>
+                  <View style={styles.grabber} />
+                  <View style={styles.sheetHeader}>
+                    <View>
+                      <Text style={styles.sheetTitle}>Live Connection</Text>
+                      <Text style={styles.sheetSub}>Automatic real-time schedule updates</Text>
+                    </View>
+                    <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+                      <Ionicons name="close" size={20} color={COLORS.textSecondary} />
+                    </TouchableOpacity>
+                  </View>
+
+                  <ScrollView contentContainerStyle={{ gap: 12 }}>
+                    <View
+                      style={[
+                        styles.dbStatusCard,
+                        isDirectDb ? styles.dbStatusCardLive : styles.dbStatusCardFallback,
+                      ]}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Ionicons
+                          name={isDirectDb ? 'checkmark-circle' : 'sync-circle'}
+                          size={22}
+                          color={isDirectDb ? COLORS.emerald : COLORS.amber}
+                        />
+                        <Text style={styles.dbStatusTitle}>
+                          {isDirectDb
+                            ? 'Connected Live to Database'
+                            : syncStatus === 'api-live'
+                              ? 'Connected Live (Backup Mode)'
+                              : 'Connecting…'}
+                        </Text>
+                      </View>
+                      <Text style={styles.dbStatusDesc}>
+                        {isDirectDb
+                          ? 'Everything updates automatically as soon as someone books or cancels a room or equipment.'
+                          : 'Schedules are updating automatically. Ask IT to deploy Firestore rules for instant push mode.'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.gridTwo}>
+                      <View style={styles.infoBox}>
+                        <Text style={styles.infoLabel}>LOADED SCHEDULE</Text>
+                        <Text style={styles.infoVal}>
+                          {roomsCount} Rooms · {equipmentCount} Gear
+                        </Text>
+                      </View>
+                      <View style={styles.infoBox}>
+                        <Text style={styles.infoLabel}>LAST UPDATED</Text>
+                        <Text style={[styles.infoVal, { color: '#6ee7b7' }]}>
+                          {lastSyncedAt ? lastSyncedAt.toLocaleTimeString() : 'Just now'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        onReconnect?.();
+                        onClose();
+                      }}
+                      style={styles.saveBtn}
+                    >
+                      <Text style={styles.saveBtnText}>Refresh Now</Text>
+                    </TouchableOpacity>
+
+                    {/* Tucked away for IT / Admin only */}
+                    <TouchableOpacity
+                      onPress={() => setShowAdvanced((v) => !v)}
+                      style={styles.advancedToggle}
+                    >
+                      <Text style={styles.advancedToggleText}>
+                        IT & Admin Settings ({isFirebaseConfigured ? FIREBASE_PROJECT_ID : 'Offline'})
+                      </Text>
+                      <Ionicons
+                        name={showAdvanced ? 'chevron-up' : 'chevron-down'}
+                        size={16}
+                        color={COLORS.textMuted}
+                      />
+                    </TouchableOpacity>
+
+                    {showAdvanced && (
+                      <View style={{ gap: 10 }}>
+                        {!!err && (
+                          <View style={styles.errBox}>
+                            <Text style={styles.errText}>{err}</Text>
+                          </View>
+                        )}
+                        <View>
+                          <Text style={styles.inputLabel}>EMAIL SERVER URL</Text>
+                          <TextInput
+                            value={urlInput}
+                            onChangeText={setUrlInput}
+                            placeholder="https://class-room-management-system.vercel.app"
+                            placeholderTextColor={COLORS.textMuted}
+                            autoCapitalize="none"
+                            style={styles.input}
+                          />
+                        </View>
+                        <View>
+                          <Text style={styles.inputLabel}>SERVER KEY</Text>
+                          <TextInput
+                            value={keyInput}
+                            onChangeText={setKeyInput}
+                            placeholder="scot_gantt_..."
+                            placeholderTextColor={COLORS.textMuted}
+                            autoCapitalize="none"
+                            secureTextEntry
+                            style={styles.input}
+                          />
+                        </View>
+                        <TouchableOpacity
+                          disabled={busy}
+                          onPress={handleSave}
+                          style={[styles.saveBtn, { backgroundColor: COLORS.surfaceElevated }]}
+                        >
+                          {busy ? (
+                            <ActivityIndicator color="#fff" size="small" />
+                          ) : (
+                            <Text style={styles.saveBtnText}>Save IT Settings</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </ScrollView>
+                </View>
+              </View>
+            </Modal>
+            );
+};
+
+            export const ApiKeySettingsModal = LiveDatabaseModal;
+
+            const styles = StyleSheet.create({
+              backdrop: {
+              flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.72)',
+            justifyContent: 'flex-end',
   },
-  sheet: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderTopWidth: 1,
-    borderColor: COLORS.borderStrong,
-    paddingHorizontal: 20,
-    paddingBottom: 24,
-    paddingTop: 12,
-    gap: 14,
+            sheet: {
+              backgroundColor: COLORS.surface,
+            borderTopLeftRadius: 28,
+            borderTopRightRadius: 28,
+            borderTopWidth: 1,
+            borderColor: COLORS.borderStrong,
+            paddingHorizontal: 20,
+            paddingBottom: 24,
+            paddingTop: 12,
+            gap: 14,
   },
-  grabber: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    alignSelf: 'center',
-    marginBottom: 4,
+            grabber: {
+              width: 40,
+            height: 4,
+            borderRadius: 2,
+            backgroundColor: 'rgba(255,255,255,0.2)',
+            alignSelf: 'center',
+            marginBottom: 4,
   },
-  sheetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
-  sheetTitle: { color: '#fff', fontSize: 19, fontWeight: '800' },
-  sheetSub: { color: COLORS.textSecondary, fontSize: 13, marginTop: 2 },
-  closeBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    alignItems: 'center',
-    justifyContent: 'center',
+            sheetHeader: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
+            sheetTitle: {color: '#fff', fontSize: 19, fontWeight: '800' },
+            sheetSub: {color: COLORS.textSecondary, fontSize: 13, marginTop: 2 },
+            closeBtn: {
+              width: 38,
+            height: 38,
+            borderRadius: 12,
+            backgroundColor: 'rgba(255,255,255,0.08)',
+            alignItems: 'center',
+            justifyContent: 'center',
   },
-  gridTwo: { flexDirection: 'row', gap: 10 },
-  infoBox: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 13,
-    gap: 4,
+            gridTwo: {flexDirection: 'row', gap: 10 },
+            infoBox: {
+              flex: 1,
+            backgroundColor: COLORS.bg,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: COLORS.border,
+            padding: 13,
+            gap: 4,
   },
-  infoLabel: { color: COLORS.textMuted, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.7 },
-  infoVal: { color: '#fff', fontSize: 15, fontWeight: '800' },
-  infoMuted: { color: COLORS.textSecondary, fontSize: 13, marginTop: 2 },
-  doneBtn: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 14,
-    paddingVertical: 13,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
+            infoLabel: {color: COLORS.textMuted, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.7 },
+            infoVal: {color: '#fff', fontSize: 15, fontWeight: '800' },
+            infoMuted: {color: COLORS.textSecondary, fontSize: 13, marginTop: 2 },
+            doneBtn: {
+              backgroundColor: COLORS.surfaceElevated,
+            borderRadius: 14,
+            paddingVertical: 13,
+            alignItems: 'center',
+            borderWidth: 1,
+            borderColor: COLORS.borderStrong,
   },
-  doneBtnText: { color: '#fff', fontSize: 14, fontWeight: '800' },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-    backgroundColor: COLORS.bg,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
+            doneBtnText: {color: '#fff', fontSize: 14, fontWeight: '800' },
+            actionRow: {
+              flexDirection: 'row',
+            alignItems: 'center',
+            gap: 13,
+            backgroundColor: COLORS.bg,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: COLORS.border,
+            padding: 14,
   },
-  actionIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
+            actionIcon: {
+              width: 44,
+            height: 44,
+            borderRadius: 13,
+            alignItems: 'center',
+            justifyContent: 'center',
   },
-  actionTitle: { color: '#fff', fontSize: 14.5, fontWeight: '800' },
-  actionDesc: { color: COLORS.textSecondary, fontSize: 12.5, marginTop: 2 },
-  notifControl: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.bg,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
+            actionTitle: {color: '#fff', fontSize: 14.5, fontWeight: '800' },
+            actionDesc: {color: COLORS.textSecondary, fontSize: 12.5, marginTop: 2 },
+            notifControl: {
+              flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            backgroundColor: COLORS.bg,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: COLORS.border,
+            padding: 14,
   },
-  notifLabel: { color: '#fff', fontSize: 14.5, fontWeight: '800' },
-  testBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+            notifLabel: {color: '#fff', fontSize: 14.5, fontWeight: '800' },
+            testBtn: {
+              paddingHorizontal: 12,
+            paddingVertical: 8,
+            borderRadius: 10,
+            backgroundColor: 'rgba(255,255,255,0.08)',
   },
-  testBtnText: { color: '#fcd34d', fontSize: 12.5, fontWeight: '800' },
-  togglePill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+            testBtnText: {color: '#fcd34d', fontSize: 12.5, fontWeight: '800' },
+            togglePill: {
+              paddingHorizontal: 14,
+            paddingVertical: 8,
+            borderRadius: 10,
+            backgroundColor: 'rgba(255,255,255,0.12)',
   },
-  togglePillOn: { backgroundColor: COLORS.emeraldDark },
-  togglePillText: { color: '#fff', fontSize: 12.5, fontWeight: '800' },
-  emptyFeed: { color: COLORS.textSecondary, fontSize: 13.5, textAlign: 'center', paddingVertical: 24, lineHeight: 20 },
-  feedItem: {
-    backgroundColor: COLORS.bg,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 13,
-    gap: 4,
+            togglePillOn: {backgroundColor: COLORS.emeraldDark },
+            togglePillText: {color: '#fff', fontSize: 12.5, fontWeight: '800' },
+              emptyFeedTitle: {color: '#fff', fontSize: 15, fontWeight: '800' },
+            emptyFeed: {color: COLORS.textSecondary, fontSize: 13, textAlign: 'center', lineHeight: 19 },
+            staffIdCard: {
+              backgroundColor: COLORS.bg,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: COLORS.border,
+            padding: 11,
   },
-  feedTitle: { color: '#fff', fontSize: 13.5, fontWeight: '800', flex: 1 },
-  feedTime: { color: COLORS.textMuted, fontSize: 11 },
-  feedBody: { color: COLORS.textSecondary, fontSize: 13, lineHeight: 18 },
-  inputLabel: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '700', marginBottom: 6 },
-  input: {
-    backgroundColor: COLORS.bg,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
-    color: '#fff',
-    fontSize: 13.5,
+            staffIdRow: {flexDirection: 'row', alignItems: 'center', gap: 10 },
+            staffAvatar: {
+              width: 34,
+            height: 34,
+            borderRadius: 11,
+            backgroundColor: COLORS.primarySoft,
+            alignItems: 'center',
+            justifyContent: 'center',
   },
-  saveBtn: {
-    backgroundColor: COLORS.primaryDark,
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
+            staffIdLabel: {color: COLORS.textMuted, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.6 },
+            staffIdValue: {color: '#fff', fontSize: 14, fontWeight: '800' },
+            staffEditLink: {color: '#a5b4fc', fontSize: 12.5, fontWeight: '800' },
+            staffSaveBtn: {
+              backgroundColor: COLORS.primaryDark,
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            borderRadius: 11,
   },
-  saveBtnText: { color: '#fff', fontSize: 14.5, fontWeight: '800' },
-  errBox: {
-    backgroundColor: COLORS.redSoft,
-    borderRadius: 12,
-    padding: 11,
+            staffSaveText: {color: '#fff', fontSize: 13, fontWeight: '800' },
+            inboxBar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+            inboxTabs: {
+              flexDirection: 'row',
+            backgroundColor: COLORS.bg,
+            borderRadius: 11,
+            padding: 3,
+            gap: 3,
+            borderWidth: 1,
+            borderColor: COLORS.border,
   },
-  errText: { color: '#fecaca', fontSize: 13 },
-  dbStatusCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 14,
-    gap: 6,
+            inboxTab: {paddingHorizontal: 11, paddingVertical: 6, borderRadius: 8 },
+            inboxTabActive: {backgroundColor: COLORS.primaryDark },
+            inboxTabText: {color: COLORS.textMuted, fontSize: 12, fontWeight: '700' },
+            inboxTabTextActive: {color: '#fff' },
+            markAllBtn: {
+              flexDirection: 'row',
+            alignItems: 'center',
+            gap: 5,
+            paddingHorizontal: 10,
+            paddingVertical: 7,
+            borderRadius: 10,
+            backgroundColor: COLORS.emeraldSoft,
+            borderWidth: 1,
+            borderColor: 'rgba(16,185,129,0.35)',
   },
-  dbStatusCardLive: {
-    backgroundColor: 'rgba(16,185,129,0.12)',
-    borderColor: 'rgba(52,211,153,0.45)',
+            markAllText: {color: '#6ee7b7', fontSize: 12, fontWeight: '800' },
+            feedItem: {
+              backgroundColor: COLORS.bg,
+            borderRadius: 15,
+            borderWidth: 1,
+            borderColor: COLORS.border,
+            padding: 13,
+            gap: 10,
   },
-  dbStatusCardFallback: {
-    backgroundColor: COLORS.amberSoft,
-    borderColor: 'rgba(245,158,11,0.4)',
+            feedItemUnread: {
+              borderColor: 'rgba(99,102,241,0.45)',
+            backgroundColor: 'rgba(99,102,241,0.08)',
   },
-  dbStatusTitle: { color: '#fff', fontSize: 15, fontWeight: '800', flex: 1 },
-  dbStatusDesc: { color: COLORS.textSecondary, fontSize: 13, lineHeight: 19 },
-  advancedToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-    borderTopWidth: 1,
-    borderColor: COLORS.border,
+            feedItemUrgent: {
+              borderColor: 'rgba(245,158,11,0.5)',
+            backgroundColor: 'rgba(245,158,11,0.09)',
   },
-  advancedToggleText: { color: COLORS.textMuted, fontSize: 12.5, fontWeight: '700' },
+            feedIcon: {
+              width: 32,
+            height: 32,
+            borderRadius: 10,
+            alignItems: 'center',
+            justifyContent: 'center',
+  },
+            feedActions: {
+              flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            paddingTop: 2,
+  },
+            markReadItemBtn: {
+              flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            backgroundColor: COLORS.primaryDark,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            borderRadius: 10,
+  },
+            markReadItemText: {color: '#fff', fontSize: 12.5, fontWeight: '800' },
+            readDonePill: {
+              flexDirection: 'row',
+            alignItems: 'center',
+            gap: 5,
+            backgroundColor: COLORS.emeraldSoft,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 9,
+  },
+            readDoneText: {color: '#6ee7b7', fontSize: 11.5, fontWeight: '700' },
+            openItemBtn: {
+              paddingHorizontal: 11,
+            paddingVertical: 7,
+            borderRadius: 9,
+            backgroundColor: 'rgba(255,255,255,0.07)',
+  },
+            openItemText: {color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
+            feedTitle: {color: '#fff', fontSize: 13.5, fontWeight: '800', flex: 1 },
+            feedTime: {color: COLORS.textMuted, fontSize: 11 },
+            feedBody: {color: COLORS.textSecondary, fontSize: 13, lineHeight: 18 },
+            inputLabel: {color: COLORS.textSecondary, fontSize: 11, fontWeight: '700', marginBottom: 6 },
+            input: {
+              backgroundColor: COLORS.bg,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: COLORS.border,
+            paddingHorizontal: 13,
+            paddingVertical: 12,
+            color: '#fff',
+            fontSize: 13.5,
+  },
+            saveBtn: {
+              backgroundColor: COLORS.primaryDark,
+            borderRadius: 14,
+            paddingVertical: 14,
+            alignItems: 'center',
+  },
+            saveBtnText: {color: '#fff', fontSize: 14.5, fontWeight: '800' },
+            errBox: {
+              backgroundColor: COLORS.redSoft,
+            borderRadius: 12,
+            padding: 11,
+  },
+            errText: {color: '#fecaca', fontSize: 13 },
+            dbStatusCard: {
+              borderRadius: 16,
+            borderWidth: 1,
+            padding: 14,
+            gap: 6,
+  },
+            dbStatusCardLive: {
+              backgroundColor: 'rgba(16,185,129,0.12)',
+            borderColor: 'rgba(52,211,153,0.45)',
+  },
+            dbStatusCardFallback: {
+              backgroundColor: COLORS.amberSoft,
+            borderColor: 'rgba(245,158,11,0.4)',
+  },
+            dbStatusTitle: {color: '#fff', fontSize: 15, fontWeight: '800', flex: 1 },
+            dbStatusDesc: {color: COLORS.textSecondary, fontSize: 13, lineHeight: 19 },
+            advancedToggle: {
+              flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingVertical: 12,
+            paddingHorizontal: 4,
+            borderTopWidth: 1,
+            borderColor: COLORS.border,
+  },
+            advancedToggleText: {color: COLORS.textMuted, fontSize: 12.5, fontWeight: '700' },
 });

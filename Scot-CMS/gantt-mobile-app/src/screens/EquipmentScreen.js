@@ -22,12 +22,23 @@ const formatFriendlyDate = (dateStr, todayStr) => {
   }
 };
 
+const formatAckTime = (isoStr) => {
+  if (!isoStr) return '';
+  try {
+    return format(parseISO(isoStr), 'h:mm a');
+  } catch {
+    return '';
+  }
+};
+
 const EquipmentScreen = ({
   equipmentBookings,
   selectedDate,
   todayStr,
   readyEqIds,
+  acknowledgedMap = {},
   issuingIds = {},
+  onMarkRead,
   onMarkIssued,
 }) => {
   const [scope, setScope] = useState('upcoming'); // 'day' | 'upcoming' | 'all'
@@ -151,15 +162,30 @@ const EquipmentScreen = ({
             const isBusy = Boolean(issuingIds[b.id]);
             return (
               <View key={b.id} style={[styles.card, isIssued && styles.cardIssued]}>
-                {/* Top Row: Date & Friendly Time */}
-                <View style={styles.topRow}>
-                  <View style={styles.datePill}>
-                    <Ionicons name="calendar-outline" size={14} color="#a5b4fc" />
-                    <Text style={styles.dateText}>
-                      {formatFriendlyDate(b.date, todayStr)} · {formatTimeRange12h(b.startTime, b.endTime)}
-                    </Text>
-                  </View>
-                </View>
+                {/* Top Row: Date & Friendly Time + Seen Badge */}
+                {(() => {
+                  const ack = acknowledgedMap[b.id];
+                  const isSeen = Boolean(ack) || isIssued;
+                  const seenTime = formatAckTime(ack?.acknowledgedAt);
+                  return (
+                    <View style={styles.topRow}>
+                      <View style={styles.datePill}>
+                        <Ionicons name="calendar-outline" size={14} color="#a5b4fc" />
+                        <Text style={styles.dateText}>
+                          {formatFriendlyDate(b.date, todayStr)} · {formatTimeRange12h(b.startTime, b.endTime)}
+                        </Text>
+                      </View>
+                      {isSeen && (
+                        <View style={styles.seenPill}>
+                          <Ionicons name="checkmark-done" size={13} color="#6ee7b7" />
+                          <Text style={styles.seenPillText}>
+                            {seenTime ? `Seen ${seenTime}` : 'Seen'}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })()}
 
                 {/* Equipment Items (Large & Clear) */}
                 <View style={styles.tagsWrap}>
@@ -198,30 +224,55 @@ const EquipmentScreen = ({
                   </View>
                 )}
 
-                {/* Big Full-Width Unmistakable Action Button */}
-                <TouchableOpacity
-                  disabled={isIssued || isBusy}
-                  activeOpacity={0.82}
-                  onPress={() => onMarkIssued?.(b)}
-                  style={[styles.issueBtn, isIssued && styles.issueBtnActive]}
-                >
-                  {isBusy ? (
-                    <ActivityIndicator size="small" color="#fff" />
-                  ) : (
-                    <Ionicons
-                      name={isIssued ? 'checkmark-circle' : 'radio-button-off'}
-                      size={20}
-                      color={isIssued ? '#fff' : '#fde68a'}
-                    />
-                  )}
-                  <Text style={[styles.issueBtnText, isIssued && styles.issueBtnTextActive]}>
-                    {isBusy
-                      ? 'Saving & Sending Email…'
-                      : isIssued
-                      ? 'Issued & Email Sent'
-                      : 'Tap to Mark as Issued'}
-                  </Text>
-                </TouchableOpacity>
+                {/* Action Buttons: Mark as Read + Big Mark as Issued */}
+                {(() => {
+                  const isSeen = Boolean(acknowledgedMap[b.id]) || isIssued;
+                  return (
+                    <View style={styles.actionsRow}>
+                      {!isIssued && (
+                        <TouchableOpacity
+                          disabled={isSeen}
+                          activeOpacity={0.8}
+                          onPress={() => onMarkRead?.(b, 'equipment')}
+                          style={[styles.readBtn, isSeen && styles.readBtnDone]}
+                        >
+                          <Ionicons
+                            name={isSeen ? 'checkmark-done' : 'eye-outline'}
+                            size={17}
+                            color={isSeen ? '#6ee7b7' : '#c7d2fe'}
+                          />
+                          <Text style={[styles.readBtnText, isSeen && styles.readBtnTextDone]}>
+                            {isSeen ? 'Seen' : 'Mark Read'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+
+                      <TouchableOpacity
+                        disabled={isIssued || isBusy}
+                        activeOpacity={0.82}
+                        onPress={() => onMarkIssued?.(b)}
+                        style={[styles.issueBtn, { flex: 1 }, isIssued && styles.issueBtnActive]}
+                      >
+                        {isBusy ? (
+                          <ActivityIndicator size="small" color="#fff" />
+                        ) : (
+                          <Ionicons
+                            name={isIssued ? 'checkmark-circle' : 'radio-button-off'}
+                            size={20}
+                            color={isIssued ? '#fff' : '#fde68a'}
+                          />
+                        )}
+                        <Text style={[styles.issueBtnText, isIssued && styles.issueBtnTextActive]}>
+                          {isBusy
+                            ? 'Saving & Emailing…'
+                            : isIssued
+                              ? 'Issued & Email Sent'
+                              : 'Mark as Issued'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })()}
               </View>
             );
           })}
@@ -312,7 +363,36 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(16,185,129,0.5)',
     backgroundColor: 'rgba(16,185,129,0.08)',
   },
-  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+  seenPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.emeraldSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  seenPillText: { color: '#6ee7b7', fontSize: 11, fontWeight: '800' },
+  actionsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  readBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 13,
+    borderRadius: 14,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(99,102,241,0.4)',
+  },
+  readBtnDone: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderColor: 'rgba(16,185,129,0.4)',
+  },
+  readBtnText: { color: '#c7d2fe', fontSize: 13, fontWeight: '800' },
+  readBtnTextDone: { color: '#6ee7b7' },
   datePill: {
     flexDirection: 'row',
     alignItems: 'center',

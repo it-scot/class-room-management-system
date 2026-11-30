@@ -12,7 +12,17 @@ import {
   StyleSheet,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { format, parseISO } from 'date-fns';
 import { COLORS, formatTimeRange12h, shortenBuilding } from '../theme/colors';
+
+const formatAckTime = (isoStr) => {
+  if (!isoStr) return '';
+  try {
+    return format(parseISO(isoStr), 'h:mm a');
+  } catch {
+    return '';
+  }
+};
 
 const toMinutes = (t) => {
   if (!t || typeof t !== 'string') return 0;
@@ -26,7 +36,9 @@ const TableScreen = ({
   isToday,
   now,
   readyIds,
+  acknowledgedMap = {},
   onToggleReady,
+  onMarkRead,
   onSelectBooking,
 }) => {
   const [search, setSearch] = useState('');
@@ -227,7 +239,7 @@ const TableScreen = ({
 
                 <TouchableOpacity
                   activeOpacity={0.8}
-                  onPress={() => onToggleReady(b.id)}
+                  onPress={() => onToggleReady(b)}
                   style={[styles.compactCheck, isReady && styles.compactCheckActive]}
                   accessibilityLabel={isReady ? 'Room ready' : 'Mark room ready'}
                 >
@@ -328,24 +340,46 @@ const TableScreen = ({
                   </View>
                 )}
 
-                {/* Row 4: Big Friendly Action Button */}
-                <View style={styles.cardFooter}>
-                  <Text style={styles.tapHint}>Tap card for details</Text>
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => onToggleReady(b.id)}
-                    style={[styles.readyBtn, isReady && styles.readyBtnActive]}
-                  >
-                    <Ionicons
-                      name={isReady ? 'checkmark-circle' : 'ellipse-outline'}
-                      size={18}
-                      color={isReady ? '#fff' : COLORS.textSecondary}
-                    />
-                    <Text style={[styles.readyBtnText, isReady && styles.readyBtnTextActive]}>
-                      {isReady ? 'Room Ready' : 'Mark Room Ready'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
+                {/* Row 4: Mark as Read + Mark Room Ready (Live Staff Accountability) */}
+                {(() => {
+                  const ack = acknowledgedMap[b.id];
+                  const isSeen = Boolean(ack) || isReady;
+                  const seenTime = formatAckTime(ack?.acknowledgedAt);
+                  return (
+                    <View style={styles.cardFooter}>
+                      <TouchableOpacity
+                        disabled={isSeen}
+                        activeOpacity={0.8}
+                        onPress={() => onMarkRead?.(b, 'room')}
+                        style={[styles.readBtn, isSeen && styles.readBtnDone]}
+                      >
+                        <Ionicons
+                          name={isSeen ? 'checkmark-done' : 'eye-outline'}
+                          size={16}
+                          color={isSeen ? '#6ee7b7' : '#a5b4fc'}
+                        />
+                        <Text style={[styles.readBtnText, isSeen && styles.readBtnTextDone]}>
+                          {isSeen ? (seenTime ? `Seen · ${seenTime}` : 'Seen') : 'Mark as Read'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        onPress={() => onToggleReady(b)}
+                        style={[styles.readyBtn, isReady && styles.readyBtnActive]}
+                      >
+                        <Ionicons
+                          name={isReady ? 'checkmark-circle' : 'ellipse-outline'}
+                          size={18}
+                          color={isReady ? '#fff' : COLORS.textSecondary}
+                        />
+                        <Text style={[styles.readyBtnText, isReady && styles.readyBtnTextActive]}>
+                          {isReady ? 'Room Ready' : 'Mark Ready'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })()}
               </TouchableOpacity>
             );
           })}
@@ -482,9 +516,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingTop: 4,
   },
-  tapHint: { color: COLORS.textMuted, fontSize: 12 },
+  readBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(99,102,241,0.35)',
+  },
+  readBtnDone: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderColor: 'rgba(16,185,129,0.35)',
+  },
+  readBtnText: { color: '#c7d2fe', fontSize: 12.5, fontWeight: '800' },
+  readBtnTextDone: { color: '#6ee7b7' },
   readyBtn: {
     flexDirection: 'row',
     alignItems: 'center',

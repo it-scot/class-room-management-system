@@ -2,18 +2,22 @@
 // Admin panel: manage Room Bookings & Equipment Bookings, approve/reject,
 // manage read-only Gantt Mobile App API Key, and download Excel (.xlsx) & CSV reports.
 
-import React, { useState, useMemo } from 'react';
-import { useBookings }           from '../hooks/useBookings';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useBookings } from '../hooks/useBookings';
 import { useAllEquipmentBookings } from '../hooks/useEquipmentBookings';
-import { useEquipmentCatalog }   from '../hooks/useEquipmentCatalog';
-import { useAuth }               from '../store/AuthContext';
-import { updateBookingStatus }   from '../services/bookingService';
+import { useEquipmentCatalog } from '../hooks/useEquipmentCatalog';
+import { useAuth } from '../store/AuthContext';
+import { updateBookingStatus } from '../services/bookingService';
 import { updateEquipmentBookingStatus } from '../services/equipmentBookingService';
+import {
+  subscribeToStaffAcknowledgements,
+  subscribeToRoomReadiness,
+} from '../services/staffTrackingService';
 import {
   saveEquipmentCatalogItem,
   removeEquipmentCatalogItem,
 } from '../services/equipmentCatalogService';
-import { getEquipmentVisual }    from '../components/booking/EquipmentIcons';
+import { getEquipmentVisual } from '../components/booking/EquipmentIcons';
 import {
   getGanttApiKeyConfig,
   rotateGanttApiKey,
@@ -23,16 +27,16 @@ import {
   sendStatusUpdateEmail,
   sendEquipmentStatusUpdateEmail,
 } from '../services/emailService';
-import { updateSheetStatus }     from '../services/sheetsService';
+import { updateSheetStatus } from '../services/sheetsService';
 import {
   downloadEquipmentExcelReport,
   downloadRoomExcelReport,
 } from '../utils/excelExport';
-import Badge      from '../components/common/Badge';
-import Spinner    from '../components/common/Spinner';
-import Modal      from '../components/common/Modal';
+import Badge from '../components/common/Badge';
+import Spinner from '../components/common/Spinner';
+import Modal from '../components/common/Modal';
 import EmptyState from '../components/common/EmptyState';
-import { formatDate } from '../utils/dateHelpers';
+import { formatDate, todayStr } from '../utils/dateHelpers';
 import { BOOKING_STATUS } from '../utils/constants';
 import {
   FunnelIcon,
@@ -74,24 +78,38 @@ const AdminPanel = () => {
   const { bookings: equipmentBookings, loading: eqLoading } = useAllEquipmentBookings();
   const { items: catalogItems, loading: catalogLoading } = useEquipmentCatalog();
 
-  const [activeTab, setActiveTab] = useState('rooms'); // 'rooms' | 'equipment' | 'catalog'
-  const [filter,    setFilter]    = useState('All');
-  const [search,    setSearch]    = useState('');
-  const [dateFrom,  setDateFrom]  = useState('');
-  const [dateTo,    setDateTo]    = useState('');
-  const [updating,  setUpdating]  = useState({});
+  const [activeTab, setActiveTab] = useState('rooms'); // 'rooms' | 'equipment' | 'catalog' | 'tracking'
+  const [trackingDate, setTrackingDate] = useState(() => todayStr());
+  const [staffAcks, setStaffAcks] = useState([]);
+  const [roomReadinessMap, setRoomReadinessMap] = useState({});
+  const [filter, setFilter] = useState('All');
+
+  // Real-time staff acknowledgement & room readiness listeners (active only when viewing Staff Tracking tab)
+  useEffect(() => {
+    if (activeTab !== 'tracking') return undefined;
+    const unsubAcks = subscribeToStaffAcknowledgements(setStaffAcks);
+    const unsubReady = subscribeToRoomReadiness(setRoomReadinessMap);
+    return () => {
+      unsubAcks();
+      unsubReady();
+    };
+  }, [activeTab]);
+  const [search, setSearch] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [updating, setUpdating] = useState({});
 
   // Equipment Catalog Modal state
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
-  const [catalogForm, setCatalogForm]           = useState(EMPTY_CATALOG_FORM);
-  const [catalogSaving, setCatalogSaving]       = useState(false);
+  const [catalogForm, setCatalogForm] = useState(EMPTY_CATALOG_FORM);
+  const [catalogSaving, setCatalogSaving] = useState(false);
 
   // API Key modal state
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
-  const [apiKeyConfig, setApiKeyConfig]       = useState(null);
-  const [apiKeyLoading, setApiKeyLoading]     = useState(false);
-  const [apiKeyBusy, setApiKeyBusy]           = useState(false);
-  const [showApiKey, setShowApiKey]           = useState(false);
+  const [apiKeyConfig, setApiKeyConfig] = useState(null);
+  const [apiKeyLoading, setApiKeyLoading] = useState(false);
+  const [apiKeyBusy, setApiKeyBusy] = useState(false);
+  const [showApiKey, setShowApiKey] = useState(false);
 
   // Modal state
   const [actionModal, setActionModal] = useState({ isOpen: false, bookingId: null, status: null, type: 'room' });
@@ -102,19 +120,19 @@ const AdminPanel = () => {
     let list = roomBookings;
     if (filter !== 'All') list = list.filter(b => b.status === filter);
     if (dateFrom) list = list.filter(b => b.date >= dateFrom);
-    if (dateTo)   list = list.filter(b => b.date <= dateTo);
+    if (dateTo) list = list.filter(b => b.date <= dateTo);
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(b =>
-        (b.room               || '').toLowerCase().includes(q) ||
-        (b.userName           || '').toLowerCase().includes(q) ||
-        (b.userEmail          || '').toLowerCase().includes(q) ||
-        (b.bookedFor          || '').toLowerCase().includes(q) ||
-        (b.inPersonLecturers  || '').toLowerCase().includes(q) ||
-        (b.supervisorEmail    || '').toLowerCase().includes(q) ||
-        (b.building           || '').toLowerCase().includes(q) ||
-        (b.reason             || '').toLowerCase().includes(q) ||
-        (b.department         || '').toLowerCase().includes(q) ||
+        (b.room || '').toLowerCase().includes(q) ||
+        (b.userName || '').toLowerCase().includes(q) ||
+        (b.userEmail || '').toLowerCase().includes(q) ||
+        (b.bookedFor || '').toLowerCase().includes(q) ||
+        (b.inPersonLecturers || '').toLowerCase().includes(q) ||
+        (b.supervisorEmail || '').toLowerCase().includes(q) ||
+        (b.building || '').toLowerCase().includes(q) ||
+        (b.reason || '').toLowerCase().includes(q) ||
+        (b.department || '').toLowerCase().includes(q) ||
         (b.specialRequirement || '').toLowerCase().includes(q)
       );
     }
@@ -126,18 +144,18 @@ const AdminPanel = () => {
     let list = equipmentBookings;
     if (filter !== 'All') list = list.filter(b => b.status === filter);
     if (dateFrom) list = list.filter(b => b.date >= dateFrom);
-    if (dateTo)   list = list.filter(b => b.date <= dateTo);
+    if (dateTo) list = list.filter(b => b.date <= dateTo);
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(b =>
-        (b.itemsSummary       || '').toLowerCase().includes(q) ||
-        (b.location           || '').toLowerCase().includes(q) ||
-        (b.userName           || '').toLowerCase().includes(q) ||
-        (b.userEmail          || '').toLowerCase().includes(q) ||
-        (b.bookedFor          || '').toLowerCase().includes(q) ||
-        (b.supervisorEmail    || '').toLowerCase().includes(q) ||
-        (b.department         || '').toLowerCase().includes(q) ||
-        (b.reason             || '').toLowerCase().includes(q) ||
+        (b.itemsSummary || '').toLowerCase().includes(q) ||
+        (b.location || '').toLowerCase().includes(q) ||
+        (b.userName || '').toLowerCase().includes(q) ||
+        (b.userEmail || '').toLowerCase().includes(q) ||
+        (b.bookedFor || '').toLowerCase().includes(q) ||
+        (b.supervisorEmail || '').toLowerCase().includes(q) ||
+        (b.department || '').toLowerCase().includes(q) ||
+        (b.reason || '').toLowerCase().includes(q) ||
         (b.specialRequirement || '').toLowerCase().includes(q)
       );
     }
@@ -259,14 +277,14 @@ const AdminPanel = () => {
         await updateBookingStatus(bookingId, status, adminReason);
         const booking = roomBookings.find(b => b.id === bookingId);
         if (booking) {
-          sendStatusUpdateEmail({ ...booking, status, adminReason }).catch(() => {});
+          sendStatusUpdateEmail({ ...booking, status, adminReason }).catch(() => { });
           updateSheetStatus(bookingId, status);
         }
       } else {
         await updateEquipmentBookingStatus(bookingId, status, adminReason);
         const booking = equipmentBookings.find(b => b.id === bookingId);
         if (booking) {
-          sendEquipmentStatusUpdateEmail({ ...booking, status, adminReason }).catch(() => {});
+          sendEquipmentStatusUpdateEmail({ ...booking, status, adminReason }).catch(() => { });
         }
       }
 
@@ -368,7 +386,84 @@ const AdminPanel = () => {
     }
   };
 
-  const loading = activeTab === 'rooms' ? roomsLoading : activeTab === 'equipment' ? eqLoading : catalogLoading;
+  // Live Staff Compliance Monitoring rows for selected trackingDate
+  const staffTrackingData = useMemo(() => {
+    const ackByKey = new Map();
+    staffAcks.forEach((a) => {
+      if (a.bookingId && a.ackType) {
+        ackByKey.set(`${a.bookingId}:${a.ackType}`, a);
+      }
+    });
+
+    const activeRooms = roomBookings
+      .filter((b) => b.date === trackingDate && b.status !== BOOKING_STATUS.REJECTED && b.status !== BOOKING_STATUS.CANCELLED)
+      .map((b) => {
+        const readAck = ackByKey.get(`${b.id}:read`) || null;
+        const readyAck = ackByKey.get(`${b.id}:room_ready`) || null;
+        const liveReady = roomReadinessMap[b.id];
+        const isReady = Boolean(liveReady?.ready || readyAck);
+        const isRead = Boolean(readAck) || isReady;
+        return {
+          id: b.id,
+          type: 'room',
+          title: b.room,
+          subtitle: `${b.building}${b.department ? ` · ${b.department}` : ''}`,
+          startTime: b.startTime,
+          endTime: b.endTime,
+          specialRequirement: b.specialRequirement || '',
+          isRead,
+          isDone: isReady,
+          doneLabel: isReady ? 'Opened & Ready' : 'Pending',
+          readAt: readAck?.acknowledgedAt || liveReady?.updatedAt || null,
+          staffName: readAck?.staffName || liveReady?.staffName || readyAck?.staffName || '—',
+          minutesBeforeStart: readAck?.minutesBeforeStart ?? readyAck?.minutesBeforeStart ?? null,
+        };
+      });
+
+    const activeEq = equipmentBookings
+      .filter((b) => b.date === trackingDate && b.status !== BOOKING_STATUS.REJECTED && b.status !== BOOKING_STATUS.CANCELLED)
+      .map((b) => {
+        const readAck = ackByKey.get(`${b.id}:read`) || null;
+        const issuedAck = ackByKey.get(`${b.id}:equipment_issued`) || null;
+        const isIssued = Boolean(b.issued || issuedAck);
+        const isRead = Boolean(readAck) || isIssued;
+        return {
+          id: b.id,
+          type: 'equipment',
+          title: b.itemsSummary || 'Equipment',
+          subtitle: `${b.location || 'Campus'}${b.department ? ` · ${b.department}` : ''}`,
+          startTime: b.startTime,
+          endTime: b.endTime,
+          specialRequirement: b.specialRequirement || '',
+          isRead,
+          isDone: isIssued,
+          doneLabel: isIssued ? 'Issued ✓' : 'Pending Handover',
+          readAt: readAck?.acknowledgedAt || b.issuedAt || issuedAck?.acknowledgedAt || null,
+          staffName: readAck?.staffName || issuedAck?.staffName || (isIssued ? 'Campus Staff' : '—'),
+          minutesBeforeStart: readAck?.minutesBeforeStart ?? issuedAck?.minutesBeforeStart ?? null,
+        };
+      });
+
+    const rows = [...activeRooms, ...activeEq].sort((a, b) =>
+      (a.startTime || '').localeCompare(b.startTime || '')
+    );
+    const total = rows.length;
+    const readCount = rows.filter((r) => r.isRead).length;
+    const doneCount = rows.filter((r) => r.isDone).length;
+    const unreadCount = total - readCount;
+    const compliancePct = total > 0 ? Math.round((readCount / total) * 100) : 100;
+
+    return { rows, total, readCount, doneCount, unreadCount, compliancePct };
+  }, [roomBookings, equipmentBookings, staffAcks, roomReadinessMap, trackingDate]);
+
+  const loading =
+    activeTab === 'rooms'
+      ? roomsLoading
+      : activeTab === 'equipment'
+        ? eqLoading
+        : activeTab === 'catalog'
+          ? catalogLoading
+          : roomsLoading && eqLoading;
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 animate-fade-in">
@@ -435,9 +530,8 @@ const AdminPanel = () => {
         <button
           type="button"
           onClick={() => setActiveTab('rooms')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${
-            activeTab === 'rooms' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
-          }`}
+          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'rooms' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
+            }`}
         >
           <AcademicCapIcon className="w-4 h-4" />
           Room Bookings
@@ -446,9 +540,8 @@ const AdminPanel = () => {
         <button
           type="button"
           onClick={() => setActiveTab('equipment')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${
-            activeTab === 'equipment' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
-          }`}
+          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'equipment' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
+            }`}
         >
           <WrenchScrewdriverIcon className="w-4 h-4" />
           Equipment Bookings
@@ -458,98 +551,244 @@ const AdminPanel = () => {
           type="button"
           id="tab-manage-equipment"
           onClick={() => setActiveTab('catalog')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${
-            activeTab === 'catalog' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
-          }`}
+          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'catalog' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
+            }`}
         >
           <CubeIcon className="w-4 h-4" />
           Manage Equipment
           <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15">{catalogItems.length}</span>
         </button>
+        <button
+          type="button"
+          id="tab-staff-tracking"
+          onClick={() => setActiveTab('tracking')}
+          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'tracking' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
+            }`}
+        >
+          <CheckCircleIcon className="w-4 h-4" />
+          Staff Tracking
+        </button>
       </div>
 
       {/* Filters (only for booking tables) */}
-      {activeTab !== 'catalog' && (
-      <div className="glass-dark p-3 sm:p-4 mb-4 sm:mb-6 flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row gap-3">
-          {/* Search */}
-          <div className="relative flex-1">
-            <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-            <input
-              id="admin-search"
-              type="search"
-              placeholder={activeTab === 'rooms' ? 'Search by room, book for, department, reason…' : 'Search by equipment, venue, department, person…'}
-              className="input pl-9"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-            />
-          </div>
-          {/* Date Range Filter */}
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-            <div className="relative flex-1 sm:flex-none">
-              <label className="absolute -top-2 left-3 text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-[#0f172a] px-1">
-                From
-              </label>
-              <input
-                id="date-from"
-                type="date"
-                className="input w-full sm:w-auto pt-3"
-                value={dateFrom}
-                max={dateTo || undefined}
-                onChange={e => setDateFrom(e.target.value)}
-              />
+        {(activeTab === 'rooms' || activeTab === 'equipment') && (
+          <div className="glass-dark p-3 sm:p-4 mb-4 sm:mb-6 flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row gap-3">
+              {/* Search */}
+              <div className="relative flex-1">
+                <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                <input
+                  id="admin-search"
+                  type="search"
+                  placeholder={activeTab === 'rooms' ? 'Search by room, book for, department, reason…' : 'Search by equipment, venue, department, person…'}
+                  className="input pl-9"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                />
+              </div>
+              {/* Date Range Filter */}
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <div className="relative flex-1 sm:flex-none">
+                  <label className="absolute -top-2 left-3 text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-[#0f172a] px-1">
+                    From
+                  </label>
+                  <input
+                    id="date-from"
+                    type="date"
+                    className="input w-full sm:w-auto pt-3"
+                    value={dateFrom}
+                    max={dateTo || undefined}
+                    onChange={e => setDateFrom(e.target.value)}
+                  />
+                </div>
+                <span className="text-slate-500 text-sm hidden sm:block">→</span>
+                <div className="relative flex-1 sm:flex-none">
+                  <label className="absolute -top-2 left-3 text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-[#0f172a] px-1">
+                    To
+                  </label>
+                  <input
+                    id="date-to"
+                    type="date"
+                    className="input w-full sm:w-auto pt-3"
+                    value={dateTo}
+                    min={dateFrom || undefined}
+                    onChange={e => setDateTo(e.target.value)}
+                  />
+                </div>
+                {(dateFrom || dateTo) && (
+                  <button
+                    id="clear-date-range"
+                    onClick={() => { setDateFrom(''); setDateTo(''); }}
+                    className="btn-secondary btn-sm whitespace-nowrap"
+                    title="Clear date range"
+                  >
+                    ✕ Clear
+                  </button>
+                )}
+              </div>
             </div>
-            <span className="text-slate-500 text-sm hidden sm:block">→</span>
-            <div className="relative flex-1 sm:flex-none">
-              <label className="absolute -top-2 left-3 text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-[#0f172a] px-1">
-                To
-              </label>
-              <input
-                id="date-to"
-                type="date"
-                className="input w-full sm:w-auto pt-3"
-                value={dateTo}
-                min={dateFrom || undefined}
-                onChange={e => setDateTo(e.target.value)}
-              />
+            {/* Status filter */}
+            <div className="flex gap-2 overflow-x-auto pb-1 -mb-1 scrollbar-none">
+              {STATUS_FILTERS.map(f => (
+                <button
+                  key={f}
+                  id={`filter-${f.toLowerCase()}`}
+                  onClick={() => setFilter(f)}
+                  className={`btn btn-sm whitespace-nowrap transition-all ${filter === f
+                      ? 'bg-primary-600 text-white border-primary-500'
+                      : 'btn-secondary'
+                    }`}
+                >
+                  <FunnelIcon className="w-3.5 h-3.5" />
+                  {f}
+                </button>
+              ))}
             </div>
-            {(dateFrom || dateTo) && (
-              <button
-                id="clear-date-range"
-                onClick={() => { setDateFrom(''); setDateTo(''); }}
-                className="btn-secondary btn-sm whitespace-nowrap"
-                title="Clear date range"
-              >
-                ✕ Clear
-              </button>
-            )}
           </div>
-        </div>
-        {/* Status filter */}
-        <div className="flex gap-2 overflow-x-auto pb-1 -mb-1 scrollbar-none">
-          {STATUS_FILTERS.map(f => (
-            <button
-              key={f}
-              id={`filter-${f.toLowerCase()}`}
-              onClick={() => setFilter(f)}
-              className={`btn btn-sm whitespace-nowrap transition-all ${
-                filter === f
-                  ? 'bg-primary-600 text-white border-primary-500'
-                  : 'btn-secondary'
-              }`}
-            >
-              <FunnelIcon className="w-3.5 h-3.5" />
-              {f}
-            </button>
-          ))}
-        </div>
-      </div>
-      )}
+        )}
 
       {/* Tables / Catalog */}
       {loading ? (
         <div className="space-y-3 mt-4">
           {[1, 2, 3, 4, 5].map(i => <div key={i} className="animate-pulse bg-white/5 h-16 rounded-xl w-full" />)}
+        </div>
+      ) : activeTab === 'tracking' ? (
+        /* LIVE SUPPORTING STAFF MONITORING & MARK-AS-READ TRACKER */
+        <div className="space-y-5 animate-fade-in">
+          <div className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                Live Supporting Staff Accountability Monitor
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Track in real time whether staff marked 30-min reminders as Read, opened rooms, and issued equipment.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                className="input py-1.5 text-xs"
+                value={trackingDate}
+                onChange={(e) => e.target.value && setTrackingDate(e.target.value)}
+              />
+              <button
+                type="button"
+                onClick={() => setTrackingDate(todayStr())}
+                className="btn-secondary btn-sm whitespace-nowrap"
+              >
+                Today
+              </button>
+            </div>
+          </div>
+
+          {/* Compliance KPIs */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] p-4">
+              <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">Tasks Scheduled</p>
+              <p className="text-2xl font-extrabold text-white mt-1">{staffTrackingData.total}</p>
+            </div>
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-emerald-500/25 p-4">
+              <p className="text-[11px] text-emerald-300 font-semibold uppercase tracking-wider">Marked as Read</p>
+              <p className="text-2xl font-extrabold text-emerald-400 mt-1">
+                {staffTrackingData.readCount}{' '}
+                <span className="text-sm font-bold text-emerald-300/80">({staffTrackingData.compliancePct}%)</span>
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-primary-500/25 p-4">
+              <p className="text-[11px] text-primary-300 font-semibold uppercase tracking-wider">Ready / Issued</p>
+              <p className="text-2xl font-extrabold text-primary-300 mt-1">{staffTrackingData.doneCount}</p>
+            </div>
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-amber-500/25 p-4">
+              <p className="text-[11px] text-amber-300 font-semibold uppercase tracking-wider">Awaiting Read</p>
+              <p className={`text-2xl font-extrabold mt-1 ${staffTrackingData.unreadCount > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                {staffTrackingData.unreadCount}
+              </p>
+            </div>
+          </div>
+
+          {staffTrackingData.rows.length === 0 ? (
+            <div className="glass">
+              <EmptyState
+                title="No bookings scheduled for this date"
+                description="Choose another date above to inspect supporting staff read and preparation records."
+              />
+            </div>
+          ) : (
+            <div className="table-container">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="table-header">
+                      {['Time', 'Type', 'Room / Equipment', 'Read Status (Mark as Read)', 'Action Status', 'Staff'].map((h) => (
+                        <th key={h} className="table-cell py-3 text-xs">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {staffTrackingData.rows.map((r) => {
+                      const readTimeText = r.readAt
+                        ? new Date(r.readAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+                        : '';
+                      return (
+                        <tr key={`${r.type}-${r.id}`} className="table-row">
+                          <td className="table-cell font-mono text-xs font-bold text-primary-300 whitespace-nowrap">
+                            {r.startTime} – {r.endTime}
+                          </td>
+                          <td className="table-cell">
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${r.type === 'equipment'
+                                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                              }`}>
+                              {r.type === 'equipment' ? 'Equipment' : 'Room'}
+                            </span>
+                          </td>
+                          <td className="table-cell">
+                            <p className="font-semibold text-white text-sm">{r.title}</p>
+                            <p className="text-xs text-slate-400">{r.subtitle}</p>
+                            {r.specialRequirement && (
+                              <p className="text-xs text-amber-400 mt-0.5">Note: {r.specialRequirement}</p>
+                            )}
+                          </td>
+                          <td className="table-cell">
+                            {r.isRead ? (
+                              <div>
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                  ✓ Seen {readTimeText ? `at ${readTimeText}` : ''}
+                                </span>
+                                {typeof r.minutesBeforeStart === 'number' && (
+                                  <p className="text-[11px] text-slate-400 mt-1">
+                                    {r.minutesBeforeStart >= 0
+                                      ? `${r.minutesBeforeStart} min before start (On Time)`
+                                      : `${Math.abs(r.minutesBeforeStart)} min after start`}
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                ⏳ Not Yet Read
+                              </span>
+                            )}
+                          </td>
+                          <td className="table-cell">
+                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${r.isDone
+                                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                                : 'bg-white/5 text-slate-400 border-white/10'
+                              }`}>
+                              {r.doneLabel}
+                            </span>
+                          </td>
+                          <td className="table-cell text-xs font-medium text-slate-200">
+                            {r.staffName}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       ) : activeTab === 'catalog' ? (
         <div className="space-y-4 animate-fade-in">
@@ -951,9 +1190,8 @@ const AdminPanel = () => {
               <div className="flex items-center justify-between bg-surface-800/70 border border-white/10 rounded-xl px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`w-2.5 h-2.5 rounded-full ${
-                      apiKeyConfig.active ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-red-400'
-                    }`}
+                    className={`w-2.5 h-2.5 rounded-full ${apiKeyConfig.active ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-red-400'
+                      }`}
                   />
                   <span className="text-xs font-semibold text-white">
                     {apiKeyConfig.active ? 'Active (Read-Only Gantt + Equipment)' : 'Disabled'}

@@ -68,8 +68,21 @@ service cloud.firestore {
     // ─── Room Readiness Checklist (Live multi-device Opened/Ready status for campus staff) ──
     match /room_readiness/{bookingId} {
       allow read: if true;
-      allow create, update: if request.resource.data.keys().hasOnly(['bookingId', 'date', 'ready', 'updatedAt']) &&
+      allow create, update: if request.resource.data.keys().hasOnly(['bookingId', 'date', 'ready', 'updatedAt', 'staffName']) &&
                                request.resource.data.ready is bool;
+      allow delete: if isAdmin();
+    }
+
+    // ─── Staff Acknowledgements (Audit log of Mark-as-Read & preparation compliance) ──
+    match /staff_acknowledgements/{ackId} {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly([
+                                'bookingId', 'bookingType', 'ackType', 'title',
+                                'date', 'startTime', 'endTime', 'staffName',
+                                'acknowledgedAt', 'minutesBeforeStart', 'onTime'
+                              ]) &&
+                              request.resource.data.bookingId is string &&
+                              request.resource.data.ackType in ['read', 'room_ready', 'equipment_issued'];
       allow delete: if isAdmin();
     }
 
