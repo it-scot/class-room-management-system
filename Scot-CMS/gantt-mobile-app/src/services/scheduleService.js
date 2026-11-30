@@ -373,12 +373,59 @@ export const markEquipmentAsIssued = async (baseUrl, apiKey, booking) => {
     }
   }
 
-      if (!firestoreUpdated) {
-        throw new Error('Could not mark equipment issued — database & portal server unavailable.');
+  // 2. Trigger automated email via backend (and persist if direct Firestore rule wasn't deployed yet)
+  const base = normalizeUrl(baseUrl);
+  const key = String(apiKey || '').trim();
+  if (base && key) {
+    try {
+      const res = await fetchWithTimeout(
+        `${base}/api/gantt/equipment/issue`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': key,
+          },
+          body: JSON.stringify({ ...booking, issuedAt }),
+        },
+        15000
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        if (!firestoreUpdated) {
+          throw new Error(data.error || `Failed to mark equipment issued (${res.status})`);
+        }
+        return {
+          ok: true,
+          id: booking.id,
+          issued: true,
+          issuedAt,
+          firestoreUpdated,
+          emailWarning: data.error || `Email service responded ${res.status}`,
+        };
       }
+      return { ...data, firestoreUpdated };
+    } catch (err) {
+      if (!firestoreUpdated) {
+        throw err;
+      }
+      return {
+        ok: true,
+        id: booking.id,
+        issued: true,
+        issuedAt,
+        firestoreUpdated,
+        emailWarning: err?.message || 'Email dispatch queued',
+      };
+    }
+  }
 
-      return { ok: true, id: booking.id, issued: true, issuedAt, firestoreUpdated };
-    };
+  if (!firestoreUpdated) {
+    throw new Error('Could not mark equipment issued — database & portal server unavailable.');
+  }
+
+  return { ok: true, id: booking.id, issued: true, issuedAt, firestoreUpdated };
+};
 
     // ─── Portal API Fallback Helpers (Zero-Downtime Backup) ─────────────────────
 

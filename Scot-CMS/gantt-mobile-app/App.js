@@ -351,9 +351,10 @@ function ScotMobileApp() {
     AsyncStorage.setItem(STORAGE_STAFF_NAME, cleaned).catch(() => {});
   };
 
-  // Mark any Room or Equipment booking as Read (records timestamp + staff name in Firestore for management monitoring!)
+  // Mark any Room or Equipment booking as Read (strictly one-way: preserves original read timestamp for KPI turnaround accuracy!)
   const handleMarkBookingRead = async (booking, bookingType = 'room', silent = false) => {
     if (!booking?.id) return;
+    if (acknowledgedMap[booking.id]) return;
     const nowIso = new Date().toISOString();
     const who = staffNameRef.current || 'Campus Staff';
     const title =
