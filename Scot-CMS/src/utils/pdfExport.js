@@ -271,11 +271,9 @@ export const downloadComprehensiveKPIReportPDF = (
     equipmentSummary,
     roomRows = [],
     equipmentRows = [],
-    staffLeaderboard = [],
     byBuilding = [],
     byDepartment = [],
     byDate = [],
-    insights = [],
   } = kpiReport;
 
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -406,34 +404,8 @@ export const downloadComprehensiveKPIReportPDF = (
     doc.text(pdfSafe(c.sub), x + 2.8, cardY + 18.5, { maxWidth: cardW - 5.2 });
   });
 
-  // ── 3. EXECUTIVE INSIGHTS CALLOUT BOX ─────────────────────────────────────
-  let curY = cardY + cardH + 5;
-  const insightLines = [];
-  insights.forEach((line) => {
-    const wrapped = doc.splitTextToSize(`- ${pdfSafe(line)}`, usableWidth - 10);
-    insightLines.push(...wrapped);
-  });
-  const insightBoxH = Math.max(15, 9 + insightLines.length * 4.2);
-
-  doc.setFillColor(238, 242, 255); // indigo-50
-  doc.setDrawColor(199, 210, 254); // indigo-200
-  doc.roundedRect(marginX, curY, usableWidth, insightBoxH, 2, 2, 'FD');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
-  doc.setTextColor(49, 46, 129);
-  doc.text('EXECUTIVE ANALYSIS & KEY TAKEAWAYS', marginX + 4, curY + 5.2);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.8);
-  doc.setTextColor(30, 41, 59);
-  insightLines.forEach((txt, i) => {
-    doc.text(txt, marginX + 4, curY + 10 + i * 4.2);
-  });
-
-  curY += insightBoxH + 8;
-
   // ── SECTION 1: OPERATIONS PERFORMANCE COMPARISON TABLE ────────────────────
+  let curY = cardY + cardH + 9;
   curY = drawSectionTitle(
     doc,
     curY,
@@ -498,78 +470,12 @@ export const downloadComprehensiveKPIReportPDF = (
     },
   });
 
-  curY = (doc.lastAutoTable?.finalY || curY) + 9;
-
-  // ── SECTION 2: SUPPORTING STAFF ACCOUNTABILITY LEADERBOARD ────────────────
-  curY = drawSectionTitle(
-    doc,
-    curY,
-    '2',
-    'Supporting Staff Accountability & Performance Breakdown',
-    `${staffLeaderboard.length} active staff member(s)`
-  );
-
-  const staffBody =
-    staffLeaderboard.length > 0
-      ? staffLeaderboard.map((s) => [
-          pdfSafe(s.staffName),
-          String(s.totalHandled),
-          String(s.readCount),
-          String(s.roomsReady),
-          String(s.equipmentIssued),
-          `${s.onTimePct}%`,
-          pdfSafe(formatLeadTime(s.avgLeadMin)),
-          pdfSafe(formatTurnaround(s.avgTurnaroundMin)),
-        ])
-      : [['No mobile staff acknowledgements logged during this period.', '-', '-', '-', '-', '-', '-', '-']];
-
-  autoTable(doc, {
-    startY: curY,
-    margin: { left: marginX, right: marginX },
-    head: [[
-      'Supporting Staff Name',
-      'Tasks Handled',
-      'Marked Read',
-      'Rooms Ready (Keys)',
-      'Equipment Issued',
-      'On-Time SLA %',
-      'Avg Lead Time',
-      'Avg Read->Done',
-    ]],
-    body: staffBody,
-    theme: 'striped',
-    headStyles: {
-      fillColor: [15, 118, 110], // teal-700
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      fontSize: 7.8,
-      cellPadding: 2.2,
-    },
-    styles: {
-      fontSize: 7.8,
-      cellPadding: 2.1,
-      textColor: [30, 41, 59],
-      lineColor: [226, 232, 240],
-      lineWidth: 0.2,
-    },
-    columnStyles: {
-      0: { fontStyle: 'bold' },
-      1: { halign: 'center' },
-      2: { halign: 'center' },
-      3: { halign: 'center' },
-      4: { halign: 'center' },
-      5: { halign: 'center', fontStyle: 'bold' },
-      6: { halign: 'center' },
-      7: { halign: 'center' },
-    },
-  });
-
-  // ── SECTION 3: CLASSROOM BOOKINGS & KEY HANDOVER DETAILED LOG ─────────────
+  // ── SECTION 2: CLASSROOM BOOKINGS & KEY HANDOVER DETAILED LOG ─────────────
   doc.addPage();
   curY = drawSectionTitle(
     doc,
     16,
-    '3',
+    '2',
     'Classroom Bookings - Mark-as-Read & Key Handover Detailed Log',
     `${roomRows.length} active classroom booking(s)`
   );
@@ -644,7 +550,7 @@ export const downloadComprehensiveKPIReportPDF = (
     didParseCell: (data) => styleSlaCell(data, 9),
   });
 
-  // ── SECTION 4: EQUIPMENT BOOKINGS & ISSUE DETAILED LOG ────────────────────
+  // ── SECTION 3: EQUIPMENT BOOKINGS & ISSUE DETAILED LOG ────────────────────
   curY = (doc.lastAutoTable?.finalY || 16) + 10;
   if (curY > pageHeight - 55) {
     doc.addPage();
@@ -653,7 +559,7 @@ export const downloadComprehensiveKPIReportPDF = (
   curY = drawSectionTitle(
     doc,
     curY,
-    '4',
+    '3',
     'Equipment Bookings - Mark-as-Read & Handover Issue Log',
     `${equipmentRows.length} active equipment request(s)`
   );
@@ -728,7 +634,7 @@ export const downloadComprehensiveKPIReportPDF = (
     didParseCell: (data) => styleSlaCell(data, 9),
   });
 
-  // ── SECTION 5: BUILDING / DEPARTMENT & DAILY TREND ANALYTICS ──────────────
+  // ── SECTION 4: BUILDING / DEPARTMENT & DAILY TREND ANALYTICS ──────────────
   if (byDate.length > 0 || byBuilding.length > 0) {
     curY = (doc.lastAutoTable?.finalY || 16) + 10;
     if (curY > pageHeight - 60) {
@@ -738,7 +644,7 @@ export const downloadComprehensiveKPIReportPDF = (
     curY = drawSectionTitle(
       doc,
       curY,
-      '5',
+      '4',
       'Daily Trend, Building & Department Compliance Breakdown',
       `${byDate.length} day(s) | ${byBuilding.length} location(s) | ${byDepartment.length} dept(s)`
     );

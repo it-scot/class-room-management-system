@@ -58,7 +58,6 @@ import {
   DocumentChartBarIcon,
   ExclamationTriangleIcon,
   ClockIcon,
-  UserGroupIcon,
 } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 
@@ -453,17 +452,7 @@ const AdminPanel = () => {
                 Download Equipment Excel (.xlsx)
               </button>
             </>
-          ) : activeTab === 'tracking' ? (
-            <button
-              id="download-kpi-pdf-btn"
-              type="button"
-              onClick={handleDownloadKPIPdf}
-              className="btn-success btn-sm flex items-center gap-1.5 shadow-lg shadow-emerald-500/20"
-            >
-              <DocumentChartBarIcon className="w-4 h-4" />
-              Download Comprehensive KPI PDF
-            </button>
-          ) : (
+          ) : activeTab === 'tracking' ? null : (
             <button
               id="add-equipment-item-btn"
               type="button"
@@ -768,79 +757,6 @@ const AdminPanel = () => {
               <p className="text-[11px] text-slate-400 mt-1">
                 {kpiReport.summary.warningEmailCount} alert email(s) sent
               </p>
-            </div>
-          </div>
-
-          {/* Executive Insights & Staff Leaderboard (2-column on large screens) */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Automated Management Insights */}
-            <div className="rounded-2xl bg-[#0e1529]/90 border border-indigo-500/20 p-4 space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
-                <DocumentChartBarIcon className="w-4 h-4" />
-                Executive Analysis Summary
-              </h3>
-              <ul className="space-y-1.5 text-xs text-slate-300 leading-relaxed">
-                {kpiReport.insights.map((line, i) => (
-                  <li key={i} className="flex items-start gap-2">
-                    <span className="text-indigo-400 font-bold mt-0.5">•</span>
-                    <span>{line}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Staff Accountability Leaderboard */}
-            <div className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] p-4 space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
-                <UserGroupIcon className="w-4 h-4" />
-                Supporting Staff Leaderboard ({kpiReport.staffLeaderboard.length})
-              </h3>
-              {kpiReport.staffLeaderboard.length === 0 ? (
-                <p className="text-xs text-slate-400 py-3">
-                  No mobile staff Mark-as-Read or handover logs recorded in this period yet.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-400">
-                        <th className="py-1.5 pr-2">Staff</th>
-                        <th className="py-1.5 px-2 text-center">Read</th>
-                        <th className="py-1.5 px-2 text-center">Room Keys</th>
-                        <th className="py-1.5 px-2 text-center">Equip</th>
-                        <th className="py-1.5 px-2 text-center">On-Time</th>
-                        <th className="py-1.5 pl-2 text-right">Avg Lead</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.06]">
-                      {kpiReport.staffLeaderboard.slice(0, 6).map((s) => (
-                        <tr key={s.staffName}>
-                          <td className="py-2 pr-2 font-semibold text-white">{s.staffName}</td>
-                          <td className="py-2 px-2 text-center text-emerald-300 font-mono">{s.readCount}</td>
-                          <td className="py-2 px-2 text-center text-indigo-300 font-mono">{s.roomsReady}</td>
-                          <td className="py-2 px-2 text-center text-cyan-300 font-mono">{s.equipmentIssued}</td>
-                          <td className="py-2 px-2 text-center">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                s.onTimePct >= 85
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : s.onTimePct >= 65
-                                    ? 'bg-amber-500/15 text-amber-300'
-                                    : 'bg-red-500/15 text-red-300'
-                              }`}
-                            >
-                              {s.onTimePct}%
-                            </span>
-                          </td>
-                          <td className="py-2 pl-2 text-right text-slate-300 font-mono">
-                            {formatLeadTime(s.avgLeadMin)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
             </div>
           </div>
 
