@@ -10,6 +10,7 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
@@ -37,10 +38,10 @@ const TableScreen = ({
   isToday,
   now,
   readyIds,
+  readyingIds = {},
   acknowledgedMap = {},
-  onToggleReady,
+  onMarkReady,
   onMarkRead,
-  onMarkAllRead,
   onSelectBooking,
 }) => {
   const [search, setSearch] = useState('');
@@ -119,11 +120,6 @@ const TableScreen = ({
       .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
   }, [bookings, selectedDate, buildingFilter, search]);
 
-  const unreadFiltered = useMemo(
-    () => filtered.filter((b) => !acknowledgedMap[b.id] && !readyIds.includes(b.id)),
-    [filtered, acknowledgedMap, readyIds]
-  );
-
   return (
     <View style={styles.container}>
       {/* Friendly Building Filter Chips + Simple Cards/List Toggle */}
@@ -194,23 +190,6 @@ const TableScreen = ({
           </TouchableOpacity>
         )}
       </View>
-
-      {/* Batch Quick Action when multiple unread rooms exist */}
-      {unreadFiltered.length > 1 && onMarkAllRead && (
-        <View style={styles.batchBar}>
-          <Text style={styles.batchText}>
-            {unreadFiltered.length} rooms awaiting read confirmation
-          </Text>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => onMarkAllRead(unreadFiltered)}
-            style={styles.batchBtn}
-          >
-            <Ionicons name="checkmark-done" size={15} color="#fff" />
-            <Text style={styles.batchBtnText}>Mark All Read</Text>
-          </TouchableOpacity>
-        </View>
-      )}
 
       {filtered.length === 0 ? (
         <View style={styles.emptyCard}>
@@ -284,19 +263,24 @@ const TableScreen = ({
                   </TouchableOpacity>
 
                   <TouchableOpacity
+                    disabled={isReady || Boolean(readyingIds[b.id])}
                     activeOpacity={0.8}
                     onPress={(e) => {
                       e?.stopPropagation?.();
-                      onToggleReady(b);
+                      onMarkReady?.(b);
                     }}
                     style={[styles.compactCheck, isReady && styles.compactCheckActive]}
-                    accessibilityLabel={isReady ? 'Room ready' : 'Mark room ready'}
+                    accessibilityLabel={isReady ? 'Room ready (completed)' : 'Mark room ready'}
                   >
-                    <Ionicons
-                      name={isReady ? 'checkmark' : 'ellipse-outline'}
-                      size={18}
-                      color={isReady ? '#fff' : COLORS.textMuted}
-                    />
+                    {readyingIds[b.id] ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <Ionicons
+                        name={isReady ? 'lock-closed' : 'ellipse-outline'}
+                        size={17}
+                        color={isReady ? '#fff' : COLORS.textMuted}
+                      />
+                    )}
                   </TouchableOpacity>
                 </View>
               </View>
@@ -423,20 +407,25 @@ const TableScreen = ({
                   </TouchableOpacity>
 
                   <TouchableOpacity
+                    disabled={isReady || Boolean(readyingIds[b.id])}
                     activeOpacity={0.8}
                     onPress={(e) => {
                       e?.stopPropagation?.();
-                      onToggleReady(b);
+                      onMarkReady?.(b);
                     }}
                     style={[styles.readyBtn, isReady && styles.readyBtnActive]}
                   >
-                    <Ionicons
-                      name={isReady ? 'checkmark-circle' : 'ellipse-outline'}
-                      size={18}
-                      color={isReady ? '#fff' : COLORS.textSecondary}
-                    />
+                    {readyingIds[b.id] ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <Ionicons
+                        name={isReady ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={18}
+                        color={isReady ? '#fff' : COLORS.textSecondary}
+                      />
+                    )}
                     <Text style={[styles.readyBtnText, isReady && styles.readyBtnTextActive]}>
-                      {isReady ? 'Room Ready' : 'Mark Ready'}
+                      {readyingIds[b.id] ? 'Sending Email…' : isReady ? 'Done · Locked' : 'Mark Ready'}
                     </Text>
                   </TouchableOpacity>
                 </View>

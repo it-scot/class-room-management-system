@@ -1,10 +1,9 @@
 // src/services/firebase.js
 // Direct Firebase Firestore client for real-time (<150ms) WebSocket streaming in the mobile app.
-// Works seamlessly on iOS, Android, and Web with zero login UI required.
+// Works seamlessly on iOS, Android, and Web with zero login UI and zero unnecessary Auth calls.
 
 import { Platform } from 'react-native';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, signInAnonymously } from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
@@ -29,8 +28,6 @@ export const isFirebaseConfigured = Boolean(
 
 let app = null;
 let db = null;
-let auth = null;
-let silentAuthPromise = null;
 
 if (isFirebaseConfigured) {
   const alreadyInit = getApps().length > 0;
@@ -51,27 +48,9 @@ if (isFirebaseConfigured) {
       db = getFirestore(app);
     }
   }
-
-  try {
-    auth = getAuth(app);
-  } catch {
-    auth = null;
-  }
 }
 
-/**
- * Optionally signs in anonymously in the background (no UI) if Anonymous Auth
- * is enabled in Firebase Console. Never throws or blocks startup.
- */
-export const ensureSilentAuth = () => {
-  if (!auth) return Promise.resolve(null);
-  if (auth.currentUser) return Promise.resolve(auth.currentUser);
-  if (!silentAuthPromise) {
-    silentAuthPromise = signInAnonymously(auth)
-      .then((cred) => cred.user)
-      .catch(() => null);
-  }
-  return silentAuthPromise;
-};
+// No-op kept for API compatibility (rules allow scoped mobile access without anonymous sign-up)
+export const ensureSilentAuth = () => Promise.resolve(null);
 
-export { app, db, auth };
+export { app, db };

@@ -65,25 +65,36 @@ service cloud.firestore {
       allow delete: if isOwner(resource.data.userId) || isAdmin();
     }
 
-    // ─── Room Readiness Checklist (Live multi-device Opened/Ready status for campus staff) ──
+    // ─── Room Readiness Checklist (One-way locked: staff can mark ready=true, CANNOT unmark/undo) ──
     match /room_readiness/{bookingId} {
       allow read: if true;
-      allow create, update: if request.resource.data.keys().hasOnly(['bookingId', 'date', 'ready', 'updatedAt', 'staffName']) &&
-                               request.resource.data.ready is bool;
+      allow create: if request.resource.data.keys().hasOnly(['bookingId', 'date', 'ready', 'updatedAt', 'staffName']) &&
+                       request.resource.data.ready == true;
+      allow update: if isAdmin() || (
+                       resource.data.ready != true &&
+                       request.resource.data.keys().hasOnly(['bookingId', 'date', 'ready', 'updatedAt', 'staffName']) &&
+                       request.resource.data.ready == true
+                     );
       allow delete: if isAdmin();
     }
 
-    // ─── Staff Acknowledgements (Audit log of Mark-as-Read & preparation compliance) ──
+    // ─── Staff Acknowledgements (Immutable once recorded — cannot be undone by staff) ──
     match /staff_acknowledgements/{ackId} {
       allow read: if true;
-      allow create, update: if request.resource.data.keys().hasOnly([
-                                'bookingId', 'bookingType', 'ackType', 'title',
-                                'date', 'startTime', 'endTime', 'staffName',
-                                'acknowledgedAt', 'minutesBeforeStart', 'onTime'
-                              ]) &&
-                              request.resource.data.bookingId is string &&
-                              request.resource.data.ackType in ['read', 'room_ready', 'equipment_issued'];
-      allow delete: if isAdmin();
+      allow create: if request.resource.data.keys().hasOnly([
+                         'bookingId', 'bookingType', 'ackType', 'title',
+                         'date', 'startTime', 'endTime', 'staffName',
+                         'acknowledgedAt', 'minutesBeforeStart', 'onTime'
+                       ]) &&
+                       request.resource.data.bookingId is string &&
+                       request.resource.data.ackType in ['read', 'room_ready', 'equipment_issued'];
+      allow update, delete: if isAdmin();
+    }
+
+    // ─── Overdue SLA Warnings (Written by backend Admin SDK; readable by Admins for KPI reports) ──
+    match /overdue_warnings/{warnId} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // ─── Equipment Catalog (Admin-managed inventory & quantities) ─────────

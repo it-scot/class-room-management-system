@@ -34,8 +34,9 @@ import {
 import {
   startLiveDatabaseSync,
   markEquipmentAsIssued,
-  setRoomReadyInFirestore,
+  markRoomReadyAndNotify,
   recordStaffAcknowledgement,
+  triggerOverdueWarning,
   fetchDateArchiveFromFirestore,
   getLiveWindowStartDate,
 } from './src/services/scheduleService';
@@ -200,6 +201,7 @@ function ScotMobileApp() {
   const [readyEqIds, setReadyEqIds] = useState([]);
   const [acknowledgedMap, setAcknowledgedMap] = useState({});
   const [issuingIds, setIssuingIds] = useState({});
+  const [readyingIds, setReadyingIds] = useState({});
 
   const knownRoomsMapRef = useRef(null);
   const knownEqMapRef = useRef(null);
@@ -391,13 +393,15 @@ function ScotMobileApp() {
       startTime: booking.startTime || '',
       endTime: booking.endTime || '',
       staffName: who,
+      portalUrl: silent ? '' : portalUrl,
+      apiKey: silent ? '' : apiKey,
     });
 
     if (!silent) {
       showToast({
         id: `ack-${booking.id}-${Date.now()}`,
         title: `Marked as Read: ${bookingType === 'equipment' ? 'Equipment' : booking.room}`,
-        body: `Recorded at ${readTimeStr} by ${who}`,
+        body: `Recorded at ${readTimeStr} & emailed manager`,
       });
     }
   };
@@ -445,13 +449,15 @@ function ScotMobileApp() {
         startTime: b.startTime || '',
         endTime: b.endTime || '',
         staffName: who,
+        portalUrl,
+        apiKey,
       });
     });
 
     showToast({
       id: `ack-batch-${Date.now()}`,
       title: `Marked ${unreadItems.length} ${bookingType === 'equipment' ? 'equipment items' : 'rooms'} as Read`,
-      body: `Recorded at ${readTimeStr} by ${who}`,
+      body: `Recorded at ${readTimeStr} & emailed manager`,
     });
   };
 
@@ -489,6 +495,8 @@ function ScotMobileApp() {
         startTime: alert.startTime || '',
         endTime: alert.endTime || '',
         staffName: who,
+        portalUrl,
+        apiKey,
       });
     }
   };
@@ -527,6 +535,8 @@ function ScotMobileApp() {
           startTime: a.startTime || '',
           endTime: a.endTime || '',
           staffName: who,
+          portalUrl,
+          apiKey,
         });
       });
     }
@@ -782,40 +792,61 @@ function ScotMobileApp() {
     }
   };
 
-  const toggleReadyRoom = async (bookingOrId) => {
-    const booking = typeof bookingOrId === 'object' ? bookingOrId : bookings.find((b) => b.id === bookingOrId);
+  // Strictly ONE-WAY locked completion for each individual room booking (NO undo / NO unclick!)
+  // Immediately sends an automated email for THIS classroom booking once marked done.
+  const handleMarkRoomReady = async (bookingOrId) => {
+    const booking =
+      typeof bookingOrId === 'object' ? bookingOrId : bookings.find((b) => b.id === bookingOrId);
     const id = booking?.id || bookingOrId;
     if (!id) return;
 
     const targetDate = booking?.date || selectedDate;
     const currentDayList = readyRoomsRef.current[targetDate] || [];
-    const nextIsReady = !currentDayList.includes(id);
 
-    // Track optimistic write so concurrent snapshots during multi-taps never revert it
-    pendingReadyOpsRef.current.set(id, { date: targetDate, ready: nextIsReady, ts: Date.now() });
+    // Already marked done or currently submitting -> permanently locked (cannot be undone!)
+    if (currentDayList.includes(id) || readyingIds[id]) return;
 
-    const nextDay = nextIsReady
-      ? Array.from(new Set([...currentDayList, id]))
-      : currentDayList.filter((x) => x !== id);
+    setReadyingIds((prev) => ({ ...prev, [id]: true }));
+    pendingReadyOpsRef.current.set(id, { date: targetDate, ready: true, ts: Date.now() });
+
+    const nextDay = Array.from(new Set([...currentDayList, id]));
     const nextAll = { ...readyRoomsRef.current, [targetDate]: nextDay };
     readyRoomsRef.current = nextAll;
     setReadyRoomsByDate(nextAll);
     AsyncStorage.setItem(STORAGE_READY_ROOMS, JSON.stringify(nextAll)).catch(() => {});
 
     const who = staffNameRef.current || 'Campus Staff';
-    setRoomReadyInFirestore(id, targetDate, nextIsReady, who);
 
-    if (nextIsReady && booking) {
-      handleMarkBookingRead(booking, 'room', true);
+    try {
+      const targetBooking = booking || { id, date: targetDate, room: 'Classroom' };
+      const result = await markRoomReadyAndNotify(portalUrl, apiKey, targetBooking, who);
+
+      handleMarkBookingRead(targetBooking, 'room', true);
       recordStaffAcknowledgement({
-        bookingId: booking.id,
+        bookingId: id,
         bookingType: 'room',
         ackType: 'room_ready',
-        title: `${booking.room || 'Room'} (${shortenBuilding(booking.building)})`,
+        title: `${targetBooking.room || 'Room'} (${shortenBuilding(targetBooking.building)})`,
         date: targetDate,
-        startTime: booking.startTime || '',
-        endTime: booking.endTime || '',
+        startTime: targetBooking.startTime || '',
+        endTime: targetBooking.endTime || '',
         staffName: who,
+      });
+
+      showToast({
+        id: `room-ready-${id}-${Date.now()}`,
+        title: `Done: ${targetBooking.room || 'Room'} Ready & Key Handed Over`,
+        body: result?.emailWarning
+          ? 'Saved & locked live in database.'
+          : 'Locked live & automated email sent to ishan.madhuranga@scot.lk & disitha@scot.lk',
+      });
+    } catch (err) {
+      setSyncError(err?.message || 'Could not confirm room ready. Please retry.');
+    } finally {
+      setReadyingIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
       });
     }
   };
@@ -967,6 +998,28 @@ function ScotMobileApp() {
           }
         );
       }
+
+      // Overdue SLA Escalation: class start time reached (e.g., 8:00 AM) and STILL not Marked as Read or Room Ready!
+      if (rem.minsUntilStart <= 0) {
+        const overdueKey = `room-overdue-${rem.id}`;
+        if (!notifiedRemindersRef.current.has(overdueKey)) {
+          notifiedRemindersRef.current.add(overdueKey);
+          addedNew = true;
+          triggerOverdueWarning(portalUrl, apiKey, rem, 'room');
+          recordAlert(
+            `⚠️ Overdue: ${rem.room} Key Not Taken Yet`,
+            `Class started at ${formatTimeRange12h(rem.startTime, rem.endTime).split(' – ')[0]} — warning email sent to manager.`,
+            {
+              targetDate: rem.date,
+              targetTab: 'rooms',
+              booking: rem,
+              bookingType: 'room',
+              urgent: true,
+              category: 'room',
+            }
+          );
+        }
+      }
     });
 
     dueEquipmentReminders.forEach((rem) => {
@@ -996,6 +1049,28 @@ function ScotMobileApp() {
           recordAlert(
             `30-Min Handover Alert: ${rem.itemsSummary || 'Equipment'}`,
             `Needed ${formatCountdown(rem.minsUntilStart)} at ${rem.location || 'Campus'}. Tap Mark Issued once delivered.`,
+            {
+              targetDate: rem.date,
+              targetTab: 'equipment',
+              booking: rem,
+              bookingType: 'equipment',
+              urgent: true,
+              category: 'equipment',
+            }
+          );
+        }
+      }
+
+      // Overdue Equipment SLA Escalation: session started and equipment STILL not Issued!
+      if (rem.minsUntilStart <= 0) {
+        const eqOverdueKey = `eq-overdue-${rem.id}`;
+        if (!notifiedRemindersRef.current.has(eqOverdueKey)) {
+          notifiedRemindersRef.current.add(eqOverdueKey);
+          addedNew = true;
+          triggerOverdueWarning(portalUrl, apiKey, rem, 'equipment');
+          recordAlert(
+            `⚠️ Overdue Equipment: ${rem.itemsSummary || 'Equipment'}`,
+            `Session started at ${formatTimeRange12h(rem.startTime, rem.endTime).split(' – ')[0]} — warning email sent to manager.`,
             {
               targetDate: rem.date,
               targetTab: 'equipment',
@@ -1221,7 +1296,9 @@ function ScotMobileApp() {
                             { color: isUrgent ? '#fecaca' : '#c7d2fe' },
                           ]}
                         >
-                          ROOM · {formatCountdown(rem.minsUntilStart)}
+                          {rem.minsUntilStart <= 0
+                            ? 'OVERDUE · KEY NOT TAKEN — MANAGER WARNED'
+                            : `ROOM · ${formatCountdown(rem.minsUntilStart)}`}
                         </Text>
                       </View>
                       <Text style={styles.reminderTime}>
@@ -1251,12 +1328,19 @@ function ScotMobileApp() {
                         <Text style={styles.reminderReadText}>Mark as Read</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
+                        disabled={Boolean(readyingIds[rem.id])}
                         activeOpacity={0.82}
-                        onPress={() => toggleReadyRoom(rem)}
+                        onPress={() => handleMarkRoomReady(rem)}
                         style={styles.reminderPrimaryBtn}
                       >
-                        <Ionicons name="checkmark-circle" size={17} color="#fff" />
-                        <Text style={styles.reminderPrimaryText}>Room Ready</Text>
+                        {readyingIds[rem.id] ? (
+                          <ActivityIndicator size="small" color="#fff" />
+                        ) : (
+                          <Ionicons name="checkmark-circle" size={17} color="#fff" />
+                        )}
+                        <Text style={styles.reminderPrimaryText}>
+                          {readyingIds[rem.id] ? 'Sending…' : 'Room Ready'}
+                        </Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -1274,7 +1358,9 @@ function ScotMobileApp() {
                   <View style={styles.reminderTopRow}>
                     <View style={[styles.reminderBadge, isUrgent && styles.reminderBadgeUrgent]}>
                       <Text style={[styles.reminderBadgeText, isUrgent && { color: '#fecaca' }]}>
-                        EQUIPMENT · {formatCountdown(rem.minsUntilStart)}
+                        {rem.minsUntilStart <= 0
+                          ? 'OVERDUE · NOT ISSUED — MANAGER WARNED'
+                          : `EQUIPMENT · ${formatCountdown(rem.minsUntilStart)}`}
                       </Text>
                     </View>
                     <Text style={styles.reminderTime}>
@@ -1448,10 +1534,10 @@ function ScotMobileApp() {
             isToday={isToday}
             now={now}
             readyIds={readyRoomsByDate[selectedDate] || []}
+            readyingIds={readyingIds}
             acknowledgedMap={acknowledgedMap}
-            onToggleReady={toggleReadyRoom}
+            onMarkReady={handleMarkRoomReady}
             onMarkRead={handleMarkBookingRead}
-            onMarkAllRead={(list) => handleMarkMultipleBookingsRead(list, 'room')}
             onSelectBooking={setSelectedBooking}
           />
         )}

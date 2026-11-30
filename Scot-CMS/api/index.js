@@ -658,10 +658,17 @@ app.get('/api/gantt/verify', requireGanttApiKey, (_, res) => {
   });
 });
 
+let _lastOverdueSweepAt = 0;
+
 // Dedicated Read-Only Gantt Schedule Endpoint (Rooms + Equipment + Building metadata)
 const handleGanttScheduleRequest = async (req, res) => {
   try {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    // Throttled non-blocking overdue sweep (at most once per 60s)
+    if (Date.now() - _lastOverdueSweepAt > 60000) {
+      _lastOverdueSweepAt = Date.now();
+      sweepOverdueBookingsNow().catch(() => {});
+    }
     const filterDate = req.query.date || null;
     const cacheKey = `schedule:${filterDate || 'all'}`;
     const cached = _scheduleCache.get(cacheKey);
@@ -801,6 +808,417 @@ app.post('/api/gantt/equipment/issue', requireGanttApiKey, async (req, res) => {
   } catch (error) {
     console.error('[EQUIPMENT ISSUED] Unexpected error:', error);
     res.status(500).json({ ok: false, error: 'Failed to mark equipment as issued' });
+  }
+});
+
+// Mark Individual Classroom Booking as Ready & Class Key Handed Over → Lock in Firestore + Auto-Email ishan.madhuranga@scot.lk & disitha@scot.lk
+app.post('/api/gantt/room/ready', requireGanttApiKey, async (req, res) => {
+  try {
+    const booking = req.body || {};
+    if (!booking.id) {
+      return res.status(400).json({ ok: false, error: 'Missing room booking id' });
+    }
+
+    const readyAt = booking.readyAt || new Date().toISOString();
+    const staffName = String(booking.staffName || 'Campus Staff').trim().slice(0, 60);
+    let stored = booking;
+    let readyDocRef = null;
+
+    if (hasFirebaseAdmin()) {
+      try {
+        const db = getFirestore();
+        readyDocRef = db.collection('room_readiness').doc(booking.id);
+        const [readySnap, bookingSnap] = await Promise.all([
+          readyDocRef.get(),
+          db.collection('bookings').doc(booking.id).get(),
+        ]);
+
+        if (bookingSnap.exists) {
+          stored = { id: bookingSnap.id, ...bookingSnap.data(), ...booking };
+        }
+        if (readySnap.exists && readySnap.data()?.readyEmailSent) {
+          return res.json({
+            ok: true,
+            id: booking.id,
+            ready: true,
+            alreadyNotified: true,
+            readyAt: readySnap.data()?.updatedAt || readyAt,
+            notified: [],
+          });
+        }
+
+        await readyDocRef.set(
+          {
+            bookingId: booking.id,
+            date: stored.date || '',
+            ready: true,
+            staffName,
+            updatedAt: readyAt,
+          },
+          { merge: true }
+        );
+        invalidateScheduleCache();
+      } catch (fsErr) {
+        console.warn('[ROOM READY] Firestore update skipped:', fsErr.message);
+      }
+    }
+
+    const roomLabel = stored.room || 'Classroom';
+    const bldgLabel = stored.building || '';
+    const bookForStr =
+      stored.bookedFor ||
+      stored.inPersonLecturers ||
+      (Array.isArray(stored.bookForEmails) ? stored.bookForEmails.join(', ') : '') ||
+      stored.userEmail ||
+      'SCOT Staff';
+    const timeFormatted = new Date(readyAt).toLocaleString('en-LK', { timeZone: 'Asia/Colombo' });
+
+    const roomReadyHtml = base(
+      `
+      <h2 style="color:#e2e8f0;margin-top:0">🔑 Room Ready & Class Key Handed Over</h2>
+      <p style="color:#94a3b8;font-size:14px;margin-bottom:24px">
+        Supporting staff confirmed this classroom is opened, prepared, and the class key has been handed over.
+      </p>
+      <div class="grid">
+        <div class="field"><div class="lbl">Room</div><div class="val">${escapeHtml(roomLabel)}</div></div>
+        <div class="field"><div class="lbl">Building</div><div class="val">${escapeHtml(bldgLabel || '—')}</div></div>
+        <div class="field"><div class="lbl">Date</div><div class="val">${escapeHtml(stored.date || '—')}</div></div>
+        <div class="field"><div class="lbl">Time</div><div class="val">${escapeHtml(stored.startTime || '')} – ${escapeHtml(stored.endTime || '')}</div></div>
+        <div class="field"><div class="lbl">Department</div><div class="val">${escapeHtml(stored.department || '—')}</div></div>
+        <div class="field"><div class="lbl">Seats</div><div class="val">${escapeHtml(stored.seats || 'Standard')}</div></div>
+        <div class="field"><div class="lbl">Confirmed By</div><div class="val" style="color:#34d399">${escapeHtml(staffName)}</div></div>
+        <div class="field"><div class="lbl">Status</div><div class="val"><span class="badge Approved">Room Ready ✓</span></div></div>
+      </div>
+      <hr class="divider"/>
+      <div class="field"><div class="lbl">Book For</div><div class="val">${escapeHtml(bookForStr)}</div></div>
+      <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(stored.reason || '—')}</div></div>
+      ${stored.specialRequirement ? `<div class="field"><div class="lbl">Special Request</div><div class="val" style="color:#fbbf24">${escapeHtml(stored.specialRequirement)}</div></div>` : ''}
+      <div class="field"><div class="lbl">Completed At</div><div class="val">${escapeHtml(timeFormatted)}</div></div>
+      <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(stored.id)}</div></div>
+      `,
+      'Classroom Ready & Key Handover Confirmation'
+    );
+
+    try {
+      const transporter = getTransporter();
+      await transporter.sendMail({
+        from: `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
+        to: EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '),
+        subject: `[${APP_TAG}] 🔑 Room Ready & Key Handed Over: ${roomLabel} (${stored.date || ''} ${stored.startTime || ''})`,
+        html: roomReadyHtml,
+      });
+      console.log('[ROOM READY EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '));
+      if (readyDocRef) {
+        await readyDocRef.set({ readyEmailSent: true }, { merge: true }).catch(() => {});
+      }
+    } catch (mailErr) {
+      console.error('[ROOM READY EMAIL] Error:', mailErr.message);
+    }
+
+    res.json({
+      ok: true,
+      id: booking.id,
+      ready: true,
+      readyAt,
+      staffName,
+      notified: EQUIPMENT_ISSUED_NOTIFY_EMAILS,
+    });
+  } catch (error) {
+    console.error('[ROOM READY] Unexpected error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to mark room as ready' });
+  }
+});
+
+// Mark Individual Booking as Read → Persist in Firestore + Auto-Email Manager (ishan.madhuranga@scot.lk & disitha@scot.lk)
+app.post('/api/gantt/acknowledge', requireGanttApiKey, async (req, res) => {
+  try {
+    const payload = req.body || {};
+    if (!payload.bookingId) {
+      return res.status(400).json({ ok: false, error: 'Missing bookingId' });
+    }
+
+    const bookingType = payload.bookingType === 'equipment' ? 'equipment' : 'room';
+    const ackType = 'read';
+    const acknowledgedAt = payload.acknowledgedAt || new Date().toISOString();
+    const staffName = String(payload.staffName || 'Campus Staff').trim().slice(0, 60);
+    const title = String(payload.title || (bookingType === 'equipment' ? 'Equipment' : 'Classroom')).slice(0, 140);
+    const minutesBeforeStart = typeof payload.minutesBeforeStart === 'number' ? payload.minutesBeforeStart : null;
+    const onTime = minutesBeforeStart === null ? true : minutesBeforeStart >= 0;
+
+    let ackRef = null;
+    if (hasFirebaseAdmin()) {
+      try {
+        const db = getFirestore();
+        const docId = `${bookingType}_${payload.bookingId}_${ackType}`;
+        ackRef = db.collection('staff_acknowledgements').doc(docId);
+        const snap = await ackRef.get();
+        if (snap.exists && snap.data()?.readEmailSent) {
+          return res.json({
+            ok: true,
+            bookingId: payload.bookingId,
+            alreadyNotified: true,
+            notified: [],
+          });
+        }
+        await ackRef.set(
+          {
+            bookingId: String(payload.bookingId),
+            bookingType,
+            ackType,
+            title,
+            date: String(payload.date || ''),
+            startTime: String(payload.startTime || ''),
+            endTime: String(payload.endTime || ''),
+            staffName,
+            acknowledgedAt,
+            minutesBeforeStart: minutesBeforeStart ?? 0,
+            onTime,
+          },
+          { merge: true }
+        );
+      } catch (fsErr) {
+        console.warn('[ACK READ] Firestore update skipped:', fsErr.message);
+      }
+    }
+
+    const timeFormatted = new Date(acknowledgedAt).toLocaleString('en-LK', { timeZone: 'Asia/Colombo' });
+    const timingLine =
+      minutesBeforeStart !== null
+        ? minutesBeforeStart >= 0
+          ? `${minutesBeforeStart} min before start (On Time ✓)`
+          : `${Math.abs(minutesBeforeStart)} min after start`
+        : 'Confirmed';
+
+    const readHtml = base(
+      `
+      <h2 style="color:#e2e8f0;margin-top:0">👀 Booking Marked as Read by Supporting Staff</h2>
+      <p style="color:#94a3b8;font-size:14px;margin-bottom:24px">
+        Supporting staff have seen and acknowledged this scheduled ${bookingType === 'equipment' ? 'equipment request' : 'classroom booking'} in the SCOT Live Schedule app.
+      </p>
+      <div class="grid">
+        <div class="field"><div class="lbl">${bookingType === 'equipment' ? 'Equipment' : 'Classroom'}</div><div class="val">${escapeHtml(title)}</div></div>
+        <div class="field"><div class="lbl">Acknowledged By</div><div class="val" style="color:#34d399">${escapeHtml(staffName)}</div></div>
+        <div class="field"><div class="lbl">Date</div><div class="val">${escapeHtml(payload.date || '—')}</div></div>
+        <div class="field"><div class="lbl">Session Time</div><div class="val">${escapeHtml(payload.startTime || '')} – ${escapeHtml(payload.endTime || '')}</div></div>
+        <div class="field"><div class="lbl">Read At</div><div class="val">${escapeHtml(timeFormatted)}</div></div>
+        <div class="field"><div class="lbl">Response Timing</div><div class="val">${escapeHtml(timingLine)}</div></div>
+      </div>
+      <hr class="divider"/>
+      <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(payload.bookingId)}</div></div>
+      `,
+      'Staff Read Confirmation'
+    );
+
+    try {
+      const transporter = getTransporter();
+      await transporter.sendMail({
+        from: `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
+        to: EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '),
+        subject: `[${APP_TAG}] 👀 Marked as Read: ${title} (${payload.date || ''} ${payload.startTime || ''})`,
+        html: readHtml,
+      });
+      console.log('[MARKED AS READ EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '));
+      if (ackRef) {
+        await ackRef.set({ readEmailSent: true }, { merge: true }).catch(() => {});
+      }
+    } catch (mailErr) {
+      console.error('[MARKED AS READ EMAIL] Error:', mailErr.message);
+    }
+
+    res.json({
+      ok: true,
+      bookingId: payload.bookingId,
+      acknowledgedAt,
+      notified: EQUIPMENT_ISSUED_NOTIFY_EMAILS,
+    });
+  } catch (error) {
+    console.error('[ACK READ] Unexpected error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to record read confirmation' });
+  }
+});
+
+// Helper: Send Urgent Overdue Warning Email (Exactly Once per booking via Firestore `overdue_warnings`)
+const sendOverdueWarningIfNeeded = async (booking, bookingType = 'room') => {
+  if (!booking?.id) return { sent: false, reason: 'missing_id' };
+  const type = bookingType === 'equipment' ? 'equipment' : 'room';
+  const warnDocId = `${type}_${booking.id}`;
+  const warnedAt = new Date().toISOString();
+  let warnRef = null;
+  let stored = booking;
+
+  if (hasFirebaseAdmin()) {
+    try {
+      const db = getFirestore();
+      warnRef = db.collection('overdue_warnings').doc(warnDocId);
+      const [warnSnap, readSnap, readySnap, liveSnap] = await Promise.all([
+        warnRef.get(),
+        db.collection('staff_acknowledgements').doc(`${type}_${booking.id}_read`).get(),
+        type === 'room' ? db.collection('room_readiness').doc(booking.id).get() : Promise.resolve(null),
+        db.collection(type === 'equipment' ? 'equipment_bookings' : 'bookings').doc(booking.id).get(),
+      ]);
+
+      // Already sent warning for this booking -> never duplicate!
+      if (warnSnap.exists && warnSnap.data()?.warningSent) {
+        return { sent: false, alreadyWarned: true };
+      }
+
+      if (liveSnap.exists) {
+        stored = { id: liveSnap.id, ...liveSnap.data(), ...booking };
+        if (stored.status === 'Rejected' || stored.status === 'Cancelled') {
+          return { sent: false, reason: 'cancelled' };
+        }
+      }
+
+      // Already completed or marked read -> no warning needed!
+      if (type === 'room') {
+        if ((readySnap && readySnap.exists && readySnap.data()?.ready) || readSnap.exists) {
+          return { sent: false, reason: 'already_acknowledged' };
+        }
+      } else {
+        if (stored.issued || readSnap.exists) {
+          return { sent: false, reason: 'already_acknowledged' };
+        }
+      }
+
+      // Reserve the warning lock in Firestore before sending email
+      await warnRef.set(
+        {
+          bookingId: booking.id,
+          bookingType: type,
+          date: stored.date || '',
+          startTime: stored.startTime || '',
+          warningSent: true,
+          warnedAt,
+        },
+        { merge: true }
+      );
+    } catch (fsErr) {
+      console.warn('[OVERDUE WARNING] Firestore guard skipped:', fsErr.message);
+    }
+  }
+
+  const timeFormatted = new Date(warnedAt).toLocaleString('en-LK', { timeZone: 'Asia/Colombo' });
+  const isEq = type === 'equipment';
+  const label = isEq
+    ? (Array.isArray(stored.items) && stored.items.length > 0
+        ? stored.items.map((i) => `${i.name} (x${i.quantity || 1})`).join(', ')
+        : stored.itemsSummary || 'Equipment')
+    : (stored.room || 'Classroom');
+
+  const bookForStr =
+    stored.bookedFor ||
+    stored.inPersonLecturers ||
+    (Array.isArray(stored.bookForEmails) ? stored.bookForEmails.join(', ') : '') ||
+    stored.userEmail ||
+    'SCOT Staff';
+
+  const warningHtml = base(
+    `
+    <div style="background:rgba(239,68,68,0.18);border:1px solid rgba(248,113,113,0.5);border-radius:12px;padding:16px;margin-bottom:22px">
+      <h2 style="color:#fecaca;margin:0 0 6px 0;font-size:18px">
+        ⚠️ URGENT WARNING: ${isEq ? 'Equipment Not Issued Yet' : 'Classroom Key & Room Not Taken / Handed Over Yet'}
+      </h2>
+      <p style="color:#fee2e2;font-size:13.5px;margin:0;line-height:1.5">
+        ${
+          isEq
+            ? `The scheduled session started at <strong>${escapeHtml(stored.startTime || '')}</strong>, and supporting staff have <strong>NOT</strong> yet marked this equipment request as Read or Issued in the SCOT Live Schedule app. Please follow up immediately.`
+            : `The class in <strong>${escapeHtml(label)}</strong> started at <strong>${escapeHtml(stored.startTime || '')}</strong>, and management has <strong>NOT</strong> received a Mark as Read or Class Key Handover confirmation from supporting staff. Please check immediately that the classroom is unlocked and the key is handed over.`
+        }
+      </p>
+    </div>
+    <div class="grid">
+      <div class="field"><div class="lbl">${isEq ? 'Equipment' : 'Room'}</div><div class="val">${escapeHtml(label)}</div></div>
+      <div class="field"><div class="lbl">${isEq ? 'Venue / Location' : 'Building'}</div><div class="val">${escapeHtml((isEq ? stored.location : stored.building) || '—')}</div></div>
+      <div class="field"><div class="lbl">Date</div><div class="val">${escapeHtml(stored.date || '—')}</div></div>
+      <div class="field"><div class="lbl">Scheduled Time</div><div class="val" style="color:#fca5a5">${escapeHtml(stored.startTime || '')} – ${escapeHtml(stored.endTime || '')}</div></div>
+      <div class="field"><div class="lbl">Department</div><div class="val">${escapeHtml(stored.department || '—')}</div></div>
+      <div class="field"><div class="lbl">Status</div><div class="val"><span class="badge Rejected">${isEq ? 'Not Issued Yet' : 'Key & Room Pending'}</span></div></div>
+    </div>
+    <hr class="divider"/>
+    <div class="field"><div class="lbl">Book For</div><div class="val">${escapeHtml(bookForStr)}</div></div>
+    <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(stored.reason || '—')}</div></div>
+    ${stored.specialRequirement ? `<div class="field"><div class="lbl">Special Request</div><div class="val" style="color:#fbbf24">${escapeHtml(stored.specialRequirement)}</div></div>` : ''}
+    <div class="field"><div class="lbl">Warning Triggered At</div><div class="val">${escapeHtml(timeFormatted)}</div></div>
+    <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(stored.id)}</div></div>
+    `,
+    isEq ? 'Urgent Overdue Equipment Alert' : 'Urgent Classroom Key & Readiness Warning'
+  );
+
+  try {
+    const transporter = getTransporter();
+    await transporter.sendMail({
+      from: `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
+      to: EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '),
+      subject: isEq
+        ? `[${APP_TAG}] ⚠️ URGENT WARNING: Equipment Not Issued Yet — ${label} (${stored.startTime || ''})`
+        : `[${APP_TAG}] ⚠️ URGENT WARNING: Classroom Key & Room Not Taken Yet — ${label} (${stored.startTime || ''})`,
+      html: warningHtml,
+    });
+    console.log('[OVERDUE WARNING EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '), label);
+    return { sent: true, notified: EQUIPMENT_ISSUED_NOTIFY_EMAILS, warnedAt };
+  } catch (mailErr) {
+    console.error('[OVERDUE WARNING EMAIL] Error:', mailErr.message);
+    if (warnRef) {
+      await warnRef.set({ warningSent: false }, { merge: true }).catch(() => {});
+    }
+    return { sent: false, error: mailErr.message };
+  }
+};
+
+// Mobile / Client-triggered Overdue Warning Endpoint (idempotent via Firestore `overdue_warnings`)
+app.post('/api/gantt/overdue-warning', requireGanttApiKey, async (req, res) => {
+  try {
+    const { booking, bookingType = 'room' } = req.body || {};
+    const target = booking && booking.id ? booking : req.body;
+    if (!target || !target.id) {
+      return res.status(400).json({ ok: false, error: 'Missing booking id' });
+    }
+    const result = await sendOverdueWarningIfNeeded(target, bookingType);
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    console.error('[OVERDUE WARNING ENDPOINT] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to process overdue warning' });
+  }
+});
+
+// Server-Side Sweep: Checks all today's active bookings (Asia/Colombo) that started without Mark-as-Read / Key Handover / Issue
+const sweepOverdueBookingsNow = async () => {
+  if (!hasFirebaseAdmin()) return { checked: 0, warned: 0 };
+  const slNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const todayColombo = slNow.toISOString().slice(0, 10);
+  const hh = String(slNow.getUTCHours()).padStart(2, '0');
+  const mm = String(slNow.getUTCMinutes()).padStart(2, '0');
+  const nowHHMM = `${hh}:${mm}`;
+
+  const [todayRooms, todayEq] = await Promise.all([
+    fetchActiveRoomBookings(todayColombo),
+    fetchActiveEquipmentBookings(todayColombo),
+  ]);
+
+  let warned = 0;
+  for (const r of todayRooms) {
+    if (r.startTime && r.endTime && nowHHMM >= r.startTime && nowHHMM < r.endTime) {
+      const res = await sendOverdueWarningIfNeeded(r, 'room');
+      if (res.sent) warned++;
+    }
+  }
+  for (const eq of todayEq) {
+    if (!eq.issued && eq.startTime && eq.endTime && nowHHMM >= eq.startTime && nowHHMM < eq.endTime) {
+      const res = await sendOverdueWarningIfNeeded(eq, 'equipment');
+      if (res.sent) warned++;
+    }
+  }
+  return { date: todayColombo, time: nowHHMM, checked: todayRooms.length + todayEq.length, warned };
+};
+
+// Cron-callable endpoint (can be pinged every 5 mins by Vercel Cron / cron-job.org even when zero phones are open!)
+app.get('/api/cron/overdue-alerts', async (req, res) => {
+  try {
+    const summary = await sweepOverdueBookingsNow();
+    res.json({ ok: true, ...summary });
+  } catch (error) {
+    console.error('[CRON OVERDUE ALERTS] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to run overdue alerts sweep' });
   }
 });
 

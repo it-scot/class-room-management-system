@@ -12,6 +12,7 @@ import { updateEquipmentBookingStatus } from '../services/equipmentBookingServic
 import {
   subscribeToStaffAcknowledgements,
   subscribeToRoomReadiness,
+  subscribeToOverdueWarnings,
 } from '../services/staffTrackingService';
 import {
   saveEquipmentCatalogItem,
@@ -32,12 +33,19 @@ import {
   downloadEquipmentExcelReport,
   downloadRoomExcelReport,
 } from '../utils/excelExport';
+import { downloadComprehensiveKPIReportPDF } from '../utils/pdfExport';
+import {
+  buildStaffKPIReport,
+  formatLeadTime,
+  formatTurnaround,
+} from '../utils/kpiAnalytics';
 import Badge from '../components/common/Badge';
 import Spinner from '../components/common/Spinner';
 import Modal from '../components/common/Modal';
 import EmptyState from '../components/common/EmptyState';
 import { formatDate, todayStr } from '../utils/dateHelpers';
 import { BOOKING_STATUS } from '../utils/constants';
+import { format, subDays, startOfMonth } from 'date-fns';
 import {
   FunnelIcon,
   CheckCircleIcon,
@@ -57,6 +65,10 @@ import {
   TrashIcon,
   CubeIcon,
   PencilSquareIcon,
+  DocumentChartBarIcon,
+  ExclamationTriangleIcon,
+  ClockIcon,
+  UserGroupIcon,
 } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 
@@ -79,21 +91,26 @@ const AdminPanel = () => {
   const { items: catalogItems, loading: catalogLoading } = useEquipmentCatalog();
 
   const [activeTab, setActiveTab] = useState('rooms'); // 'rooms' | 'equipment' | 'catalog' | 'tracking'
-  const [trackingDate, setTrackingDate] = useState(() => todayStr());
+  const [kpiDateFrom, setKpiDateFrom] = useState(() => todayStr());
+  const [kpiDateTo, setKpiDateTo] = useState(() => todayStr());
+  const [kpiCategoryFilter, setKpiCategoryFilter] = useState('all'); // 'all' | 'room' | 'equipment' | 'overdue'
   const [staffAcks, setStaffAcks] = useState([]);
   const [roomReadinessMap, setRoomReadinessMap] = useState({});
+  const [overdueWarningsMap, setOverdueWarningsMap] = useState({});
   const [filter, setFilter] = useState('All');
 
-  // Real-time staff acknowledgement & room readiness listeners (active only when viewing Staff Tracking tab)
+  // Real-time staff acknowledgement, room readiness, and overdue SLA warning listeners
+  // Active across the Admin Panel so KPI PDF exports always contain up-to-the-second mobile data.
   useEffect(() => {
-    if (activeTab !== 'tracking') return undefined;
     const unsubAcks = subscribeToStaffAcknowledgements(setStaffAcks);
     const unsubReady = subscribeToRoomReadiness(setRoomReadinessMap);
+    const unsubWarn = subscribeToOverdueWarnings(setOverdueWarningsMap);
     return () => {
       unsubAcks();
       unsubReady();
+      unsubWarn();
     };
-  }, [activeTab]);
+  }, []);
   const [search, setSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -386,75 +403,62 @@ const AdminPanel = () => {
     }
   };
 
-  // Live Staff Compliance Monitoring rows for selected trackingDate
-  const staffTrackingData = useMemo(() => {
-    const ackByKey = new Map();
-    staffAcks.forEach((a) => {
-      if (a.bookingId && a.ackType) {
-        ackByKey.set(`${a.bookingId}:${a.ackType}`, a);
-      }
-    });
+  // Comprehensive Staff KPI & Operations Report for selected date range
+  const kpiReport = useMemo(
+    () =>
+      buildStaffKPIReport({
+        roomBookings,
+        equipmentBookings,
+        staffAcks,
+        roomReadinessMap,
+        overdueWarningsMap,
+        dateFrom: kpiDateFrom,
+        dateTo: kpiDateTo,
+      }),
+    [roomBookings, equipmentBookings, staffAcks, roomReadinessMap, overdueWarningsMap, kpiDateFrom, kpiDateTo]
+  );
 
-    const activeRooms = roomBookings
-      .filter((b) => b.date === trackingDate && b.status !== BOOKING_STATUS.REJECTED && b.status !== BOOKING_STATUS.CANCELLED)
-      .map((b) => {
-        const readAck = ackByKey.get(`${b.id}:read`) || null;
-        const readyAck = ackByKey.get(`${b.id}:room_ready`) || null;
-        const liveReady = roomReadinessMap[b.id];
-        const isReady = Boolean(liveReady?.ready || readyAck);
-        const isRead = Boolean(readAck) || isReady;
-        return {
-          id: b.id,
-          type: 'room',
-          title: b.room,
-          subtitle: `${b.building}${b.department ? ` · ${b.department}` : ''}`,
-          startTime: b.startTime,
-          endTime: b.endTime,
-          specialRequirement: b.specialRequirement || '',
-          isRead,
-          isDone: isReady,
-          doneLabel: isReady ? 'Opened & Ready' : 'Pending',
-          readAt: readAck?.acknowledgedAt || liveReady?.updatedAt || null,
-          staffName: readAck?.staffName || liveReady?.staffName || readyAck?.staffName || '—',
-          minutesBeforeStart: readAck?.minutesBeforeStart ?? readyAck?.minutesBeforeStart ?? null,
-        };
+  const filteredKpiRows = useMemo(() => {
+    const rows = kpiReport.allRows;
+    if (kpiCategoryFilter === 'room') return rows.filter((r) => r.type === 'room');
+    if (kpiCategoryFilter === 'equipment') return rows.filter((r) => r.type === 'equipment');
+    if (kpiCategoryFilter === 'overdue') return rows.filter((r) => r.isOverdue || !r.isRead || !r.isDone);
+    return rows;
+  }, [kpiReport.allRows, kpiCategoryFilter]);
+
+  const applyKpiPreset = (preset) => {
+    const now = new Date();
+    const today = todayStr();
+    if (preset === 'today') {
+      setKpiDateFrom(today);
+      setKpiDateTo(today);
+    } else if (preset === 'yesterday') {
+      const y = format(subDays(now, 1), 'yyyy-MM-dd');
+      setKpiDateFrom(y);
+      setKpiDateTo(y);
+    } else if (preset === '7d') {
+      setKpiDateFrom(format(subDays(now, 6), 'yyyy-MM-dd'));
+      setKpiDateTo(today);
+    } else if (preset === 'month') {
+      setKpiDateFrom(format(startOfMonth(now), 'yyyy-MM-dd'));
+      setKpiDateTo(today);
+    } else {
+      setKpiDateFrom('');
+      setKpiDateTo('');
+    }
+  };
+
+  const handleDownloadKPIPdf = () => {
+    try {
+      const { fileName, totalPages } = downloadComprehensiveKPIReportPDF(kpiReport, {
+        generatedBy: user?.email || 'Admin',
       });
-
-    const activeEq = equipmentBookings
-      .filter((b) => b.date === trackingDate && b.status !== BOOKING_STATUS.REJECTED && b.status !== BOOKING_STATUS.CANCELLED)
-      .map((b) => {
-        const readAck = ackByKey.get(`${b.id}:read`) || null;
-        const issuedAck = ackByKey.get(`${b.id}:equipment_issued`) || null;
-        const isIssued = Boolean(b.issued || issuedAck);
-        const isRead = Boolean(readAck) || isIssued;
-        return {
-          id: b.id,
-          type: 'equipment',
-          title: b.itemsSummary || 'Equipment',
-          subtitle: `${b.location || 'Campus'}${b.department ? ` · ${b.department}` : ''}`,
-          startTime: b.startTime,
-          endTime: b.endTime,
-          specialRequirement: b.specialRequirement || '',
-          isRead,
-          isDone: isIssued,
-          doneLabel: isIssued ? 'Issued ✓' : 'Pending Handover',
-          readAt: readAck?.acknowledgedAt || b.issuedAt || issuedAck?.acknowledgedAt || null,
-          staffName: readAck?.staffName || issuedAck?.staffName || (isIssued ? 'Campus Staff' : '—'),
-          minutesBeforeStart: readAck?.minutesBeforeStart ?? issuedAck?.minutesBeforeStart ?? null,
-        };
-      });
-
-    const rows = [...activeRooms, ...activeEq].sort((a, b) =>
-      (a.startTime || '').localeCompare(b.startTime || '')
-    );
-    const total = rows.length;
-    const readCount = rows.filter((r) => r.isRead).length;
-    const doneCount = rows.filter((r) => r.isDone).length;
-    const unreadCount = total - readCount;
-    const compliancePct = total > 0 ? Math.round((readCount / total) * 100) : 100;
-
-    return { rows, total, readCount, doneCount, unreadCount, compliancePct };
-  }, [roomBookings, equipmentBookings, staffAcks, roomReadinessMap, trackingDate]);
+      toast.success(`KPI PDF Report downloaded (${totalPages} page${totalPages === 1 ? '' : 's'}): ${fileName}`);
+    } catch (err) {
+      console.error('[KPI PDF Export]', err);
+      toast.error('Could not generate KPI PDF report. Please try again.');
+    }
+  };
 
   const loading =
     activeTab === 'rooms'
@@ -493,6 +497,16 @@ const AdminPanel = () => {
 
           {activeTab === 'rooms' ? (
             <>
+              <button
+                type="button"
+                id="header-download-kpi-pdf-btn"
+                onClick={handleDownloadKPIPdf}
+                className="btn-secondary btn-sm flex items-center gap-1.5 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/15"
+                title="Download comprehensive Staff KPI & Operations PDF report"
+              >
+                <DocumentChartBarIcon className="w-4 h-4" />
+                KPI PDF Report
+              </button>
               <button onClick={handleDownloadRoomExcel} className="btn-primary btn-sm flex items-center gap-1.5">
                 <TableCellsIcon className="w-4 h-4" />
                 Download Excel
@@ -503,13 +517,33 @@ const AdminPanel = () => {
               </button>
             </>
           ) : activeTab === 'equipment' ? (
+            <>
+              <button
+                type="button"
+                onClick={handleDownloadKPIPdf}
+                className="btn-secondary btn-sm flex items-center gap-1.5 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/15"
+              >
+                <DocumentChartBarIcon className="w-4 h-4" />
+                KPI PDF Report
+              </button>
+              <button
+                id="download-equipment-excel-btn"
+                onClick={handleDownloadEquipmentExcel}
+                className="btn-primary btn-sm flex items-center gap-1.5"
+              >
+                <TableCellsIcon className="w-4 h-4" />
+                Download Equipment Excel (.xlsx)
+              </button>
+            </>
+          ) : activeTab === 'tracking' ? (
             <button
-              id="download-equipment-excel-btn"
-              onClick={handleDownloadEquipmentExcel}
-              className="btn-primary btn-sm flex items-center gap-1.5"
+              id="download-kpi-pdf-btn"
+              type="button"
+              onClick={handleDownloadKPIPdf}
+              className="btn-success btn-sm flex items-center gap-1.5 shadow-lg shadow-emerald-500/20"
             >
-              <TableCellsIcon className="w-4 h-4" />
-              Download Equipment Excel (.xlsx)
+              <DocumentChartBarIcon className="w-4 h-4" />
+              Download Comprehensive KPI PDF
             </button>
           ) : (
             <button
@@ -525,7 +559,7 @@ const AdminPanel = () => {
         </div>
       </div>
 
-      {/* Section Tabs: Room Bookings vs Equipment Bookings vs Manage Equipment */}
+      {/* Section Tabs: Room Bookings vs Equipment Bookings vs Manage Equipment vs Staff KPI */}
       <div className="flex items-center gap-2 mb-5 bg-surface-800 p-1 rounded-xl border border-white/10 w-fit flex-wrap">
         <button
           type="button"
@@ -565,8 +599,13 @@ const AdminPanel = () => {
           className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'tracking' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
             }`}
         >
-          <CheckCircleIcon className="w-4 h-4" />
-          Staff Tracking
+          <DocumentChartBarIcon className="w-4 h-4" />
+          Staff KPI & Reports
+          {kpiReport.summary.overdueCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-red-500 text-white font-bold">
+              {kpiReport.summary.overdueCount}
+            </span>
+          )}
         </button>
       </div>
 
@@ -653,65 +692,273 @@ const AdminPanel = () => {
           {[1, 2, 3, 4, 5].map(i => <div key={i} className="animate-pulse bg-white/5 h-16 rounded-xl w-full" />)}
         </div>
       ) : activeTab === 'tracking' ? (
-        /* LIVE SUPPORTING STAFF MONITORING & MARK-AS-READ TRACKER */
+        /* LIVE SUPPORTING STAFF KPI ANALYTICS & EXECUTIVE PDF REPORT DASHBOARD */
         <div className="space-y-5 animate-fade-in">
-          <div className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                Live Supporting Staff Accountability Monitor
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Track in real time whether staff marked 30-min reminders as Read, opened rooms, and issued equipment.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="date"
-                className="input py-1.5 text-xs"
-                value={trackingDate}
-                onChange={(e) => e.target.value && setTrackingDate(e.target.value)}
-              />
+          {/* Toolbar: Date Range Presets + Custom Range + Download Full KPI PDF */}
+          <div className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] p-4 space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  Supporting Staff KPI & Operations Analysis
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Live mobile-app tracking of Mark-as-Read times, Class Key Handover / Equipment Issue times, turnaround speed, and overdue warnings.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setTrackingDate(todayStr())}
-                className="btn-secondary btn-sm whitespace-nowrap"
+                id="panel-download-kpi-pdf-btn"
+                onClick={handleDownloadKPIPdf}
+                className="btn-success btn-sm flex items-center gap-2 self-start lg:self-auto whitespace-nowrap shadow-lg shadow-emerald-500/20"
               >
-                Today
+                <DocumentChartBarIcon className="w-4 h-4" />
+                Export Full KPI Report (PDF)
               </button>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.07]">
+              {/* Quick Presets */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { key: 'today', label: 'Today' },
+                  { key: 'yesterday', label: 'Yesterday' },
+                  { key: '7d', label: 'Last 7 Days' },
+                  { key: 'month', label: 'This Month' },
+                  { key: 'all', label: 'All Time' },
+                ].map((p) => {
+                  const today = todayStr();
+                  const isActive =
+                    (p.key === 'today' && kpiDateFrom === today && kpiDateTo === today) ||
+                    (p.key === 'all' && !kpiDateFrom && !kpiDateTo);
+                  return (
+                    <button
+                      key={p.key}
+                      type="button"
+                      onClick={() => applyKpiPreset(p.key)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all border ${
+                        isActive
+                          ? 'bg-emerald-600/25 text-emerald-300 border-emerald-500/40'
+                          : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/10'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom Date Range */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-400">From</span>
+                  <input
+                    id="kpi-date-from"
+                    type="date"
+                    className="input py-1 px-2 text-xs"
+                    value={kpiDateFrom}
+                    max={kpiDateTo || undefined}
+                    onChange={(e) => setKpiDateFrom(e.target.value)}
+                  />
+                </div>
+                <span className="text-slate-500 text-xs">→</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-400">To</span>
+                  <input
+                    id="kpi-date-to"
+                    type="date"
+                    className="input py-1 px-2 text-xs"
+                    value={kpiDateTo}
+                    min={kpiDateFrom || undefined}
+                    onChange={(e) => setKpiDateTo(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
-          {/* Compliance KPIs */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* 6 Executive KPI Scorecard Cards */}
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-indigo-500/30 p-4">
+              <p className="text-[10px] text-indigo-300 font-semibold uppercase tracking-wider">Overall SLA Grade</p>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-2xl font-extrabold text-white">{kpiReport.summary.gradeInfo.grade}</span>
+                <span className="text-xs font-bold text-indigo-300">{kpiReport.summary.slaScore}%</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">{kpiReport.summary.gradeInfo.label}</p>
+            </div>
+
             <div className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] p-4">
-              <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">Tasks Scheduled</p>
-              <p className="text-2xl font-extrabold text-white mt-1">{staffTrackingData.total}</p>
-            </div>
-            <div className="rounded-2xl bg-[#0e1529]/90 border border-emerald-500/25 p-4">
-              <p className="text-[11px] text-emerald-300 font-semibold uppercase tracking-wider">Marked as Read</p>
-              <p className="text-2xl font-extrabold text-emerald-400 mt-1">
-                {staffTrackingData.readCount}{' '}
-                <span className="text-sm font-bold text-emerald-300/80">({staffTrackingData.compliancePct}%)</span>
+              <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Total Scheduled</p>
+              <p className="text-2xl font-extrabold text-white mt-1">{kpiReport.summary.total}</p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                {kpiReport.roomsSummary.total} Rooms · {kpiReport.equipmentSummary.total} Equip
               </p>
             </div>
-            <div className="rounded-2xl bg-[#0e1529]/90 border border-primary-500/25 p-4">
-              <p className="text-[11px] text-primary-300 font-semibold uppercase tracking-wider">Ready / Issued</p>
-              <p className="text-2xl font-extrabold text-primary-300 mt-1">{staffTrackingData.doneCount}</p>
+
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-emerald-500/25 p-4">
+              <p className="text-[10px] text-emerald-300 font-semibold uppercase tracking-wider">Mark-as-Read Rate</p>
+              <p className="text-2xl font-extrabold text-emerald-400 mt-1">
+                {kpiReport.summary.readRatePct}%
+              </p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                {kpiReport.summary.readCount}/{kpiReport.summary.total} · Avg {formatLeadTime(kpiReport.summary.avgReadLeadMin)}
+              </p>
             </div>
-            <div className="rounded-2xl bg-[#0e1529]/90 border border-amber-500/25 p-4">
-              <p className="text-[11px] text-amber-300 font-semibold uppercase tracking-wider">Awaiting Read</p>
-              <p className={`text-2xl font-extrabold mt-1 ${staffTrackingData.unreadCount > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                {staffTrackingData.unreadCount}
+
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-cyan-500/25 p-4">
+              <p className="text-[10px] text-cyan-300 font-semibold uppercase tracking-wider">Key & Issue Done</p>
+              <p className="text-2xl font-extrabold text-cyan-300 mt-1">
+                {kpiReport.summary.doneRatePct}%
+              </p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                {kpiReport.summary.doneCount}/{kpiReport.summary.total} · Avg {formatLeadTime(kpiReport.summary.avgDoneLeadMin)}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-primary-500/25 p-4">
+              <p className="text-[10px] text-primary-300 font-semibold uppercase tracking-wider flex items-center gap-1">
+                <ClockIcon className="w-3.5 h-3.5" /> Read → Done Avg
+              </p>
+              <p className="text-2xl font-extrabold text-primary-300 mt-1">
+                {formatTurnaround(kpiReport.summary.avgTurnaroundMin)}
+              </p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                On-Time Done: {kpiReport.summary.doneOnTimePct}%
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl bg-[#0e1529]/90 border p-4 ${
+                kpiReport.summary.overdueCount > 0 ? 'border-red-500/40' : 'border-emerald-500/25'
+              }`}
+            >
+              <p
+                className={`text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1 ${
+                  kpiReport.summary.overdueCount > 0 ? 'text-red-300' : 'text-emerald-300'
+                }`}
+              >
+                <ExclamationTriangleIcon className="w-3.5 h-3.5" /> Overdue / Warnings
+              </p>
+              <p
+                className={`text-2xl font-extrabold mt-1 ${
+                  kpiReport.summary.overdueCount > 0 ? 'text-red-400' : 'text-emerald-400'
+                }`}
+              >
+                {kpiReport.summary.overdueCount}
+              </p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                {kpiReport.summary.warningEmailCount} alert email(s) sent
               </p>
             </div>
           </div>
 
-          {staffTrackingData.rows.length === 0 ? (
+          {/* Executive Insights & Staff Leaderboard (2-column on large screens) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Automated Management Insights */}
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-indigo-500/20 p-4 space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                <DocumentChartBarIcon className="w-4 h-4" />
+                Executive Analysis Summary
+              </h3>
+              <ul className="space-y-1.5 text-xs text-slate-300 leading-relaxed">
+                {kpiReport.insights.map((line, i) => (
+                  <li key={i} className="flex items-start gap-2">
+                    <span className="text-indigo-400 font-bold mt-0.5">•</span>
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Staff Accountability Leaderboard */}
+            <div className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] p-4 space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                <UserGroupIcon className="w-4 h-4" />
+                Supporting Staff Leaderboard ({kpiReport.staffLeaderboard.length})
+              </h3>
+              {kpiReport.staffLeaderboard.length === 0 ? (
+                <p className="text-xs text-slate-400 py-3">
+                  No mobile staff Mark-as-Read or handover logs recorded in this period yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-400">
+                        <th className="py-1.5 pr-2">Staff</th>
+                        <th className="py-1.5 px-2 text-center">Read</th>
+                        <th className="py-1.5 px-2 text-center">Room Keys</th>
+                        <th className="py-1.5 px-2 text-center">Equip</th>
+                        <th className="py-1.5 px-2 text-center">On-Time</th>
+                        <th className="py-1.5 pl-2 text-right">Avg Lead</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06]">
+                      {kpiReport.staffLeaderboard.slice(0, 6).map((s) => (
+                        <tr key={s.staffName}>
+                          <td className="py-2 pr-2 font-semibold text-white">{s.staffName}</td>
+                          <td className="py-2 px-2 text-center text-emerald-300 font-mono">{s.readCount}</td>
+                          <td className="py-2 px-2 text-center text-indigo-300 font-mono">{s.roomsReady}</td>
+                          <td className="py-2 px-2 text-center text-cyan-300 font-mono">{s.equipmentIssued}</td>
+                          <td className="py-2 px-2 text-center">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                s.onTimePct >= 85
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : s.onTimePct >= 65
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : 'bg-red-500/15 text-red-300'
+                              }`}
+                            >
+                              {s.onTimePct}%
+                            </span>
+                          </td>
+                          <td className="py-2 pl-2 text-right text-slate-300 font-mono">
+                            {formatLeadTime(s.avgLeadMin)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Category Filter Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all', label: `All Tasks (${kpiReport.summary.total})` },
+                { id: 'room', label: `Classrooms (${kpiReport.roomsSummary.total})` },
+                { id: 'equipment', label: `Equipment (${kpiReport.equipmentSummary.total})` },
+                { id: 'overdue', label: `Pending / Overdue (${kpiReport.allRows.filter((r) => r.isOverdue || !r.isRead || !r.isDone).length})` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setKpiCategoryFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                    kpiCategoryFilter === tab.id
+                      ? 'bg-primary-600 text-white border-primary-500'
+                      : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/10'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Showing {filteredKpiRows.length} booking(s) · Includes full room, equipment, read time & done time in PDF
+            </p>
+          </div>
+
+          {filteredKpiRows.length === 0 ? (
             <div className="glass">
               <EmptyState
-                title="No bookings scheduled for this date"
-                description="Choose another date above to inspect supporting staff read and preparation records."
+                title="No bookings match this filter & date range"
+                description="Try choosing Last 7 Days, This Month, or All Time above to inspect supporting staff KPI logs."
               />
             </div>
           ) : (
@@ -720,66 +967,109 @@ const AdminPanel = () => {
                 <table className="w-full text-left">
                   <thead>
                     <tr className="table-header">
-                      {['Time', 'Type', 'Room / Equipment', 'Read Status (Mark as Read)', 'Action Status', 'Staff'].map((h) => (
-                        <th key={h} className="table-cell py-3 text-xs">{h}</th>
+                      {[
+                        'Date & Time',
+                        'Type',
+                        'Booking Details',
+                        'Mark as Read Time',
+                        'Done / Key / Issued Time',
+                        'Staff',
+                        'SLA Status',
+                      ].map((h) => (
+                        <th key={h} className="table-cell py-3 text-xs whitespace-nowrap">{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {staffTrackingData.rows.map((r) => {
-                      const readTimeText = r.readAt
-                        ? new Date(r.readAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-                        : '';
+                    {filteredKpiRows.map((r) => {
+                      const slaPillClass =
+                        r.slaStatus === 'ON_TIME'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                          : r.slaStatus === 'OVERDUE_WARNED' || r.slaStatus === 'OVERDUE_PENDING'
+                            ? 'bg-red-500/15 text-red-300 border-red-500/40'
+                            : r.slaStatus === 'LATE_DONE'
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                              : r.slaStatus === 'READ_PENDING'
+                                ? 'bg-blue-500/15 text-blue-300 border-blue-500/35'
+                                : 'bg-white/5 text-slate-400 border-white/10';
+
                       return (
                         <tr key={`${r.type}-${r.id}`} className="table-row">
-                          <td className="table-cell font-mono text-xs font-bold text-primary-300 whitespace-nowrap">
-                            {r.startTime} – {r.endTime}
+                          <td className="table-cell whitespace-nowrap">
+                            <p className="text-xs font-semibold text-slate-200">{formatDate(r.date)}</p>
+                            <p className="font-mono text-[11px] font-bold text-primary-300 mt-0.5">
+                              {r.timeRange12h}
+                            </p>
                           </td>
                           <td className="table-cell">
-                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${r.type === 'equipment'
-                                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-                                : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
-                              }`}>
-                              {r.type === 'equipment' ? 'Equipment' : 'Room'}
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                r.type === 'equipment'
+                                  ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                  : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                              }`}
+                            >
+                              {r.typeLabel}
                             </span>
                           </td>
-                          <td className="table-cell">
+                          <td className="table-cell max-w-[260px]">
                             <p className="font-semibold text-white text-sm">{r.title}</p>
                             <p className="text-xs text-slate-400">{r.subtitle}</p>
+                            <p className="text-[11px] text-emerald-300/90 mt-0.5 truncate">
+                              For: {r.bookedFor}
+                            </p>
                             {r.specialRequirement && (
-                              <p className="text-xs text-amber-400 mt-0.5">Note: {r.specialRequirement}</p>
+                              <p className="text-[11px] text-amber-400 mt-0.5">Note: {r.specialRequirement}</p>
                             )}
                           </td>
-                          <td className="table-cell">
+                          <td className="table-cell whitespace-nowrap">
                             {r.isRead ? (
                               <div>
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                                  ✓ Seen {readTimeText ? `at ${readTimeText}` : ''}
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                  ✓ {r.readTimeLabel}
                                 </span>
-                                {typeof r.minutesBeforeStart === 'number' && (
-                                  <p className="text-[11px] text-slate-400 mt-1">
-                                    {r.minutesBeforeStart >= 0
-                                      ? `${r.minutesBeforeStart} min before start (On Time)`
-                                      : `${Math.abs(r.minutesBeforeStart)} min after start`}
-                                  </p>
-                                )}
+                                <p
+                                  className={`text-[11px] mt-1 ${
+                                    r.readOnTime === false ? 'text-amber-400' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {r.readLeadLabel}
+                                </p>
                               </div>
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                                ⏳ Not Yet Read
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                Not Read
                               </span>
                             )}
                           </td>
-                          <td className="table-cell">
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${r.isDone
-                                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
-                                : 'bg-white/5 text-slate-400 border-white/10'
-                              }`}>
-                              {r.doneLabel}
-                            </span>
+                          <td className="table-cell whitespace-nowrap">
+                            {r.isDone ? (
+                              <div>
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-cyan-500/15 text-cyan-200 border border-cyan-400/35">
+                                  ✓ {r.doneTimeLabel}
+                                </span>
+                                <p
+                                  className={`text-[11px] mt-1 ${
+                                    r.doneOnTime === false ? 'text-amber-400' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {r.doneLeadLabel}
+                                  {r.turnaroundMin !== null ? ` · ${r.turnaroundLabel} after read` : ''}
+                                </p>
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-white/5 text-slate-400 border border-white/10">
+                                {r.doneLabel}
+                              </span>
+                            )}
                           </td>
-                          <td className="table-cell text-xs font-medium text-slate-200">
+                          <td className="table-cell text-xs font-medium text-slate-200 whitespace-nowrap">
                             {r.staffName}
+                          </td>
+                          <td className="table-cell whitespace-nowrap">
+                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${slaPillClass}`}>
+                              {r.slaStatusLabel}
+                            </span>
                           </td>
                         </tr>
                       );

@@ -266,5 +266,102 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(sendMailMock.mock.calls[0][0].to).toContain('ishan.madhuranga@scot.lk');
       expect(sendMailMock.mock.calls[0][0].to).toContain('disitha@scot.lk');
     });
+
+    it('POST /api/gantt/room/ready requires API key and sends individual room ready & key handover email', async () => {
+      const unauthRes = await request(app)
+        .post('/api/gantt/room/ready')
+        .send({ id: 'room_ready_1' });
+      expect(unauthRes.status).toBe(401);
+
+      sendMailMock.mockClear();
+      const res = await request(app)
+        .post('/api/gantt/room/ready')
+        .set('x-api-key', process.env.GANTT_PUBLIC_API_KEY)
+        .send({
+          id: 'room_ready_1',
+          room: 'Board Room',
+          building: 'Building 1 (Main)',
+          date: '2026-12-01',
+          startTime: '09:30',
+          endTime: '12:00',
+          department: 'C&C Department',
+          seats: 10,
+          bookedFor: 'kasun@scot.lk',
+          reason: 'Lecture Conduction',
+          staffName: 'Kamal - Support',
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.ready).toBe(true);
+      expect(sendMailMock).toHaveBeenCalledTimes(1);
+      expect(sendMailMock.mock.calls[0][0].to).toContain('ishan.madhuranga@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].to).toContain('disitha@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].subject).toContain('Room Ready');
+    });
+
+    it('POST /api/gantt/acknowledge requires API key and emails manager when staff Mark as Read', async () => {
+      const unauthRes = await request(app)
+        .post('/api/gantt/acknowledge')
+        .send({ bookingId: 'room_ack_1' });
+      expect(unauthRes.status).toBe(401);
+
+      sendMailMock.mockClear();
+      const res = await request(app)
+        .post('/api/gantt/acknowledge')
+        .set('x-api-key', process.env.GANTT_PUBLIC_API_KEY)
+        .send({
+          bookingId: 'room_ack_1',
+          bookingType: 'room',
+          title: 'Board Room (Building 1)',
+          date: '2026-12-01',
+          startTime: '08:00',
+          endTime: '10:00',
+          staffName: 'Kamal - Support',
+          minutesBeforeStart: 25,
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(sendMailMock).toHaveBeenCalledTimes(1);
+      expect(sendMailMock.mock.calls[0][0].to).toContain('ishan.madhuranga@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].to).toContain('disitha@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].subject).toContain('Marked as Read');
+    });
+
+    it('POST /api/gantt/overdue-warning requires API key and sends urgent key & room not taken warning email', async () => {
+      const unauthRes = await request(app)
+        .post('/api/gantt/overdue-warning')
+        .send({ bookingId: 'room_overdue_1' });
+      expect(unauthRes.status).toBe(401);
+
+      sendMailMock.mockClear();
+      const res = await request(app)
+        .post('/api/gantt/overdue-warning')
+        .set('x-api-key', process.env.GANTT_PUBLIC_API_KEY)
+        .send({
+          bookingType: 'room',
+          booking: {
+            id: 'room_overdue_1',
+            room: 'Classroom 101',
+            building: 'Building 1 (Main)',
+            date: '2026-12-01',
+            startTime: '08:00',
+            endTime: '10:00',
+            department: 'E&E Department',
+            bookedFor: 'shanaka@scot.lk',
+            reason: 'Lecture Conduction',
+          },
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.sent).toBe(true);
+      expect(sendMailMock).toHaveBeenCalledTimes(1);
+      expect(sendMailMock.mock.calls[0][0].to).toContain('ishan.madhuranga@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].to).toContain('disitha@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].subject).toContain('URGENT WARNING');
+      expect(sendMailMock.mock.calls[0][0].html).toContain('Classroom Key');
+    });
   });
 });
