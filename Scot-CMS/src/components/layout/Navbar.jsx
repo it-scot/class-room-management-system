@@ -88,9 +88,11 @@ const Navbar = () => {
 
           {/* Logo */}
           <Link to="/" className="flex items-center gap-3 group shrink-0" title="SCOT Facility Management System">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-primary-600 via-primary-500 to-accent-500 flex items-center justify-center shadow-lg shadow-primary-500/30 group-hover:shadow-primary-500/50 group-hover:scale-105 transition-all duration-300">
-              <span className="text-white font-black text-xl tracking-tighter">S</span>
-            </div>
+            <img
+              src="/scot-logo.png"
+              alt="SCOT Campus Logo"
+              className="w-10 h-10 rounded-xl object-contain drop-shadow-[0_4px_12px_rgba(185,28,28,0.45)] group-hover:scale-105 transition-transform duration-300"
+            />
             <div className="hidden sm:flex flex-col">
               <span className="font-extrabold text-white text-sm leading-tight tracking-wide group-hover:text-primary-300 transition-colors duration-300">
                 SCOT Facility

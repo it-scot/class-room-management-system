@@ -462,12 +462,12 @@ export const NotificationsModal = ({
 
   useEffect(() => {
     if (visible) {
-              setUrlInput(portalUrl);
-            setKeyInput(apiKey);
-            setErr('');
-            setShowAdvanced(false);
+      setUrlInput(portalUrl);
+      setKeyInput(apiKey);
+      setErr('');
+      setShowAdvanced(syncStatus === 'preview' || syncStatus === 'reconnecting');
     }
-  }, [visible, portalUrl, apiKey]);
+  }, [visible, portalUrl, apiKey, syncStatus]);
 
   const handleSave = async () => {
               setErr('');
@@ -492,7 +492,8 @@ export const NotificationsModal = ({
     }
   };
 
-            const isDirectDb = connectionMode === 'firestore';
+            const isDirectDb = connectionMode === 'firestore' && syncStatus === 'firestore-live';
+            const isPreview = syncStatus === 'preview';
 
             return (
             <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -513,27 +514,35 @@ export const NotificationsModal = ({
                     <View
                       style={[
                         styles.dbStatusCard,
-                        isDirectDb ? styles.dbStatusCardLive : styles.dbStatusCardFallback,
+                        isDirectDb || syncStatus === 'api-live' ? styles.dbStatusCardLive : styles.dbStatusCardFallback,
                       ]}
                     >
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         <Ionicons
-                          name={isDirectDb ? 'checkmark-circle' : 'sync-circle'}
+                          name={isDirectDb || syncStatus === 'api-live' ? 'checkmark-circle' : isPreview ? 'alert-circle' : 'sync-circle'}
                           size={22}
-                          color={isDirectDb ? COLORS.emerald : COLORS.amber}
+                          color={isDirectDb || syncStatus === 'api-live' ? COLORS.emerald : COLORS.amber}
                         />
                         <Text style={styles.dbStatusTitle}>
                           {isDirectDb
                             ? 'Connected Live to Database'
                             : syncStatus === 'api-live'
-                              ? 'Connected Live (Backup Mode)'
-                              : 'Connecting…'}
+                              ? 'Connected Live (Portal API)'
+                              : isPreview
+                                ? 'Preview Mode (Not Connected)'
+                                : syncStatus === 'reconnecting'
+                                  ? 'Connection Failed — Retrying…'
+                                  : 'Connecting…'}
                         </Text>
                       </View>
                       <Text style={styles.dbStatusDesc}>
                         {isDirectDb
                           ? 'Everything updates automatically as soon as someone books or cancels a room or equipment.'
-                          : 'Schedules are updating automatically. Ask IT to deploy Firestore rules for instant push mode.'}
+                          : syncStatus === 'api-live'
+                            ? 'Connected via Portal API. Deploy Firestore rules & set Firebase env vars for <150ms direct push.'
+                            : isPreview
+                              ? 'No Firebase config or Gantt API Key is configured yet. Enter your Portal URL & Gantt API Key below (from Admin Panel → Gantt API Key), or add EXPO_PUBLIC_FIREBASE_* to gantt-mobile-app/.env.'
+                              : 'Trying to reach the live database / portal server. Check that your server is running and API key is valid.'}
                       </Text>
                     </View>
 

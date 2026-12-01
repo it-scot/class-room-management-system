@@ -1,6 +1,5 @@
 // src/pages/AdminLoginPage.jsx
 import React, { useState } from 'react';
-import { ShieldCheckIcon } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 
 const AdminLoginPage = ({ onLoginSuccess }) => {
@@ -33,11 +32,13 @@ const AdminLoginPage = ({ onLoginSuccess }) => {
     <div className="min-h-screen bg-surface-900 flex items-center justify-center p-4">
       <div className="glass p-8 sm:p-10 w-full max-w-sm animate-slide-up">
         <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 rounded-2xl bg-accent-500/15 flex items-center justify-center mb-4 border border-accent-500/30">
-            <ShieldCheckIcon className="w-8 h-8 text-accent-400" />
-          </div>
+          <img
+            src="/scot-logo.png"
+            alt="SCOT Campus Logo"
+            className="w-16 h-16 rounded-2xl object-contain drop-shadow-[0_6px_20px_rgba(185,28,28,0.45)] mb-4"
+          />
           <h1 className="text-2xl font-bold text-white text-center">Admin Access</h1>
-          <p className="text-sm text-slate-400 mt-1 text-center">Enter administrative credentials</p>
+          <p className="text-sm text-slate-400 mt-1 text-center">SCOT Facility Management System</p>
         </div>
 
         <form onSubmit={handleLogin} className="space-y-5">

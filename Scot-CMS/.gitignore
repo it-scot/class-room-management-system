@@ -37,7 +37,10 @@ out/
 # Environment variables (NEVER commit)
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
+!**/.env.example
 
 # Firebase
 .firebase/

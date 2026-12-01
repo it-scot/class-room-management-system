@@ -53,9 +53,11 @@ const LoginPage = () => {
         <div className="glass p-8 sm:p-10">
           {/* Logo */}
           <div className="flex flex-col items-center mb-8">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-500 to-accent-500 flex items-center justify-center shadow-2xl shadow-primary-500/40 mb-4">
-              <span className="text-white font-black text-2xl">S</span>
-            </div>
+            <img
+              src="/scot-logo.png"
+              alt="SCOT Campus Logo"
+              className="w-20 h-20 rounded-2xl object-contain drop-shadow-[0_8px_24px_rgba(185,28,28,0.5)] mb-4"
+            />
             <h1 className="text-2xl font-bold text-white text-center">SCOT Facility</h1>
             <p className="text-sm text-slate-400 mt-1 text-center">Management System</p>
           </div>

@@ -4,21 +4,44 @@
     "slug": "scot-gantt-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0b1120",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0b1120"
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#b91c1c"
+        }
+      ]
+    ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "lk.scot.liveschedule"
+      "bundleIdentifier": "lk.scot.liveschedule",
+      "icon": "./assets/icon.png"
     },
     "android": {
       "package": "lk.scot.liveschedule",
+      "icon": "./assets/icon.png",
+      "permissions": [
+        "POST_NOTIFICATIONS",
+        "VIBRATE"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#0b1120"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#8f000b"
       }
     },
     "web": {
       "bundler": "metro",
-      "name": "SCOT Live Schedule"
+      "name": "SCOT Live Schedule",
+      "favicon": "./assets/favicon.png"
     }
   }
 }

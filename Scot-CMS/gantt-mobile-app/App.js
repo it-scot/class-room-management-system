@@ -12,6 +12,7 @@ import {
   SafeAreaView,
   View,
   Text,
+  Image,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
@@ -42,6 +43,8 @@ import {
 } from './src/services/scheduleService';
 import { isFirebaseConfigured } from './src/services/firebase';
 import {
+  initNotificationChannels,
+  getNotificationPermission,
   requestAlertPermission,
   sendLocalNotification,
   syncNativeBackgroundReminders,
@@ -191,6 +194,7 @@ function ScotMobileApp() {
 
   const [staffName, setStaffName] = useState('Campus Staff');
   const [alertsEnabled, setAlertsEnabled] = useState(true);
+  const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
   const [alertFeed, setAlertFeed] = useState([]);
   const [liveToast, setLiveToast] = useState(null);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -277,6 +281,37 @@ function ScotMobileApp() {
       }
     })();
   }, []);
+
+  // Automatically initialize notification channels & request native OS permission on launch
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      initNotificationChannels();
+      requestAlertPermission().then((st) => setNotifPerm(st)).catch(() => {});
+    }
+  }, []);
+
+  const handleEnableBrowserAlerts = async () => {
+    const perm = await requestAlertPermission();
+    setNotifPerm(perm);
+    setAlertsEnabled(true);
+    if (perm === 'granted') {
+      sendLocalNotification(
+        'SCOT Live Alerts Active',
+        'You will receive live sound & push notifications for all classroom and equipment bookings.'
+      );
+      showToast({
+        id: `notif-on-${Date.now()}`,
+        title: 'Live Notifications Enabled',
+        body: 'Sound & push alerts are now active for new bookings.',
+      });
+    } else if (perm === 'denied') {
+      showToast({
+        id: `notif-denied-${Date.now()}`,
+        title: 'Notifications Blocked by Browser',
+        body: 'Please allow notifications in your browser site settings.',
+      });
+    }
+  };
 
   // Clock refresh every 15s + cleanup toast timer on unmount
   useEffect(() => {
@@ -1145,6 +1180,21 @@ function ScotMobileApp() {
   };
 
   const isLiveConnected = syncStatus === 'firestore-live' || syncStatus === 'api-live';
+  const statusDisplay = (() => {
+    if (syncStatus === 'firestore-live' || syncStatus === 'api-live') {
+      return { label: 'Live', dot: COLORS.emerald, text: '#6ee7b7' };
+    }
+    if (syncStatus === 'firestore-cached') {
+      return { label: 'Syncing Cache…', dot: COLORS.cyan, text: '#67e8f9' };
+    }
+    if (syncStatus === 'preview') {
+      return { label: 'Preview · Tap to Connect', dot: COLORS.amber, text: '#fcd34d' };
+    }
+    if (syncStatus === 'reconnecting') {
+      return { label: 'Offline · Tap to Retry', dot: '#f87171', text: '#fca5a5' };
+    }
+    return { label: 'Connecting…', dot: COLORS.amber, text: '#fcd34d' };
+  })();
 
   const readableDate = (() => {
     try {
@@ -1165,25 +1215,27 @@ function ScotMobileApp() {
           onPress={() => setStatusOpen(true)}
           style={styles.brandRow}
         >
-          <View style={styles.logo}>
-            <Ionicons name="calendar" size={19} color="#fff" />
-          </View>
+          <Image
+            source={require('./assets/scot-logo.png')}
+            style={{ width: 40, height: 40, borderRadius: 10 }}
+            resizeMode="contain"
+          />
           <View>
             <Text style={styles.appTitle}>SCOT Schedule</Text>
             <View style={styles.livePillRow}>
               <View
                 style={[
                   styles.liveDot,
-                  { backgroundColor: isLiveConnected ? COLORS.emerald : COLORS.amber },
+                  { backgroundColor: statusDisplay.dot },
                 ]}
               />
               <Text
                 style={[
                   styles.liveLabel,
-                  { color: isLiveConnected ? '#6ee7b7' : '#fcd34d' },
+                  { color: statusDisplay.text },
                 ]}
               >
-                {isLiveConnected ? 'Live' : 'Connecting…'}
+                {statusDisplay.label}
               </Text>
             </View>
           </View>
@@ -1233,6 +1285,49 @@ function ScotMobileApp() {
           />
         }
       >
+        {/* One-Tap Live Notification Permission Banner on Web (browsers require a tap to grant push & audio) */}
+        {Platform.OS === 'web' && alertsEnabled && notifPerm === 'default' && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={handleEnableBrowserAlerts}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              backgroundColor: 'rgba(99, 102, 241, 0.16)',
+              borderColor: 'rgba(129, 140, 248, 0.45)',
+              borderWidth: 1,
+              borderRadius: 16,
+              paddingHorizontal: 14,
+              paddingVertical: 11,
+              marginBottom: 12,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+              <Ionicons name="notifications-outline" size={20} color="#a5b4fc" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
+                  Tap to Enable Live Push & Sound Alerts
+                </Text>
+                <Text style={{ color: '#c7d2fe', fontSize: 11.5 }}>
+                  Get instant alerts whenever a room or equipment is booked.
+                </Text>
+              </View>
+            </View>
+            <View
+              style={{
+                backgroundColor: COLORS.primaryDark,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 10,
+              }}
+            >
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>Enable</Text>
+            </View>
+          </TouchableOpacity>
+        )}
+
         {/* Live Toast with Quick Mark-as-Read */}
         {liveToast && (
           <View style={styles.liveToast}>
