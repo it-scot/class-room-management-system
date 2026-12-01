@@ -49,7 +49,7 @@ jobs:
           eas whoami
 
       - name: Install mobile dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Publish OTA update to EAS
         env:
