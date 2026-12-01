@@ -8,7 +8,7 @@ import {
   timesOverlap,
   toMinutes,
 } from './dateHelpers';
-import { ALLOWED_DOMAIN, MIN_SEATS, getRoomDetails } from './constants';
+import { ALLOWED_DOMAIN, MIN_SEATS, getRoomDetails, findRoomEquipmentOverlaps } from './constants';
 
 /**
  * Validate email belongs to allowed @scot.lk domain with basic email format.
@@ -137,6 +137,8 @@ export const validateEquipmentBooking = ({
   reasonCategory,
   customReason,
   location,
+  locationOption,
+  duplicateItemReasons,
   bookForEmails,
   supervisorEmail,
 }) => {
@@ -175,6 +177,19 @@ export const validateEquipmentBooking = ({
 
   if (!location || !location.trim()) {
     errors.location = 'Please specify where the equipment will be used.';
+  }
+
+  // Require justification reason whenever selected equipment already exists in the chosen classroom
+  const overlaps = findRoomEquipmentOverlaps(locationOption || location, items);
+  if (overlaps.length > 0) {
+    const missing = overlaps.filter((ov) => {
+      const txt = (duplicateItemReasons?.[ov.itemId] || '').trim();
+      return txt.length < 3;
+    });
+    if (missing.length > 0) {
+      const names = missing.map((m) => m.itemName).join(', ');
+      errors.duplicateItemReasons = `This classroom already has ${names}. Please explain why you need an additional one (at least 3 characters).`;
+    }
   }
 
   if (!Array.isArray(bookForEmails) || bookForEmails.length === 0) {

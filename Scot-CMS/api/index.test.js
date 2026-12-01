@@ -208,20 +208,21 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(res.body.error).toContain('3 days');
     });
 
-    it('should accept equipment booking >= 3 days ahead and notify Book For, Supervisor, dayananda@scot.lk, ishan.madhuranga@scot.lk, and disitha@scot.lk', async () => {
+    it('should accept equipment booking >= 3 days ahead and notify creator, Book For, Supervisor, dayananda@scot.lk, ishan.madhuranga@scot.lk, disitha@scot.lk, menura@scot.lk, and krishan@scot.lk', async () => {
       sendMailMock.mockClear();
       const future = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
       const res = await request(app)
         .post('/api/equipment-bookings/new')
         .send({
           id: 'eq_2',
-          userEmail: 'user@scot.lk',
+          userEmail: 'requester@scot.lk',
           bookForEmails: ['nimantha@scot.lk'],
           supervisorEmail: 'duminda@scot.lk',
           items: [{ id: 'camera', name: 'Camera', quantity: 1 }, { id: 'tripod', name: 'Tripod', quantity: 1 }],
           location: 'Building 1 - Board Room',
           department: 'Marketing Department',
           reason: 'Lecture Conduction',
+          duplicateEquipmentNote: 'Projector (Room has Projector 1): Dual screen demo',
           date: future,
           startTime: '09:00',
           endTime: '12:00',
@@ -229,11 +230,50 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(res.status).toBe(200);
       expect(res.body.ok).toBe(true);
       expect(sendMailMock).toHaveBeenCalledTimes(2);
+      // Booking creator + Book For + Supervisor receive calendar invite
+      expect(sendMailMock.mock.calls[0][0].to).toContain('requester@scot.lk');
       expect(sendMailMock.mock.calls[0][0].to).toContain('nimantha@scot.lk');
       expect(sendMailMock.mock.calls[0][0].to).toContain('duminda@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].html).toContain('Dual screen demo');
+      // Equipment alert recipients receive alert email
       expect(sendMailMock.mock.calls[1][0].to).toContain('dayananda@scot.lk');
       expect(sendMailMock.mock.calls[1][0].to).toContain('ishan.madhuranga@scot.lk');
       expect(sendMailMock.mock.calls[1][0].to).toContain('disitha@scot.lk');
+      expect(sendMailMock.mock.calls[1][0].to).toContain('menura@scot.lk');
+      expect(sendMailMock.mock.calls[1][0].to).toContain('krishan@scot.lk');
+    });
+
+    it('POST /api/equipment-bookings/status notifies creator, Book For, Supervisor, and all equipment alert recipients', async () => {
+      sendMailMock.mockClear();
+      const res = await request(app)
+        .post('/api/equipment-bookings/status')
+        .send({
+          id: 'eq_2',
+          status: 'Cancelled',
+          userEmail: 'requester@scot.lk',
+          bookForEmails: ['nimantha@scot.lk'],
+          supervisorEmail: 'duminda@scot.lk',
+          items: [{ id: 'camera', name: 'Camera', quantity: 1 }],
+          date: '2026-12-10',
+          startTime: '09:00',
+          endTime: '12:00',
+        });
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(sendMailMock).toHaveBeenCalledTimes(2);
+      expect(sendMailMock.mock.calls[0][0].to).toContain('requester@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].to).toContain('nimantha@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].to).toContain('duminda@scot.lk');
+      expect(sendMailMock.mock.calls[1][0].to).toContain('ishan.madhuranga@scot.lk');
+      expect(sendMailMock.mock.calls[1][0].to).toContain('disitha@scot.lk');
+      expect(sendMailMock.mock.calls[1][0].to).toContain('menura@scot.lk');
+      expect(sendMailMock.mock.calls[1][0].to).toContain('krishan@scot.lk');
+    });
+
+    it('GET /api/cron/overdue-alerts returns 200 ok', async () => {
+      const res = await request(app).get('/api/cron/overdue-alerts');
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
     });
 
     it('POST /api/gantt/equipment/issue requires API key and emails ishan.madhuranga@scot.lk & disitha@scot.lk', async () => {

@@ -229,6 +229,79 @@ export const getRoomDetails = (building, room) => {
   };
 };
 
+/**
+ * Parse a Venue / Location dropdown value like "Building 1 - Classroom 101"
+ * into { building, room, details } if it matches a known classroom in BUILDINGS.
+ */
+export const parseVenueRoom = (locationOption) => {
+  if (!locationOption || locationOption === 'Other') return null;
+  const sepIdx = locationOption.indexOf(' - ');
+  if (sepIdx === -1) return null;
+
+  const buildingPart = locationOption.slice(0, sepIdx).trim();
+  const roomPart = locationOption.slice(sepIdx + 3).trim();
+  if (!buildingPart || !roomPart) return null;
+
+  const matchedBuildingKey = Object.keys(BUILDINGS).find(
+    (bKey) => bKey === buildingPart || bKey.replace(/ \(.+\)/, '').trim().toLowerCase() === buildingPart.toLowerCase()
+  );
+  if (!matchedBuildingKey) return null;
+
+  const matchedRoom = BUILDINGS[matchedBuildingKey].find(
+    (r) => r.toLowerCase() === roomPart.toLowerCase()
+  );
+  if (!matchedRoom) return null;
+
+  return {
+    building: matchedBuildingKey,
+    buildingShort: matchedBuildingKey.replace(/ \(.+\)/, '').trim(),
+    room: matchedRoom,
+    details: getRoomDetails(matchedBuildingKey, matchedRoom),
+  };
+};
+
+/**
+ * Detect selected equipment items that are already built into the chosen classroom.
+ * Returns an array of { itemId, itemName, quantity, builtInLabel, room, buildingShort }.
+ */
+export const findRoomEquipmentOverlaps = (locationOption, selectedItems = []) => {
+  const venue = parseVenueRoom(locationOption);
+  if (!venue || !venue.details || !Array.isArray(selectedItems) || selectedItems.length === 0) {
+    return [];
+  }
+
+  const { details, room, buildingShort } = venue;
+  const overlaps = [];
+
+  selectedItems.forEach((item) => {
+    const key = `${item.id || ''} ${item.name || ''}`.toLowerCase();
+    let builtInLabel = null;
+
+    if (key.includes('projector') && details.hasProjector) {
+      builtInLabel = details.projector || 'Projector';
+    } else if (key.includes('extension') && details.powerExtension) {
+      builtInLabel = 'Power Extension Cable';
+    } else if (key.includes('monitor') && details.hasMonitor) {
+      builtInLabel = details.monitor || 'Monitor with HDMI';
+    } else if (key.includes('chromecast') && details.chromecast) {
+      builtInLabel = 'Chromecast';
+    }
+
+    if (builtInLabel) {
+      overlaps.push({
+        itemId: item.id || item.name,
+        itemName: item.name,
+        quantity: Number(item.quantity || 1),
+        builtInLabel,
+        room,
+        buildingShort,
+      });
+    }
+  });
+
+  return overlaps;
+};
+
 export const DEPARTMENTS = [
   'Admin Department',
   'HR Department',

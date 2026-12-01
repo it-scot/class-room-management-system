@@ -17,6 +17,8 @@ const EQUIPMENT_ALERT_EMAILS = [
   OPERATIONS_ALERT_EMAIL,
   'ishan.madhuranga@scot.lk',
   'disitha@scot.lk',
+  'menura@scot.lk',
+  'krishan@scot.lk',
 ];
 const EQUIPMENT_ISSUED_NOTIFY_EMAILS = [
   'ishan.madhuranga@scot.lk',
@@ -233,6 +235,14 @@ const getBookingInviteRecipients = (booking) => {
   return [...new Set([...baseList, supervisor].filter(Boolean))];
 };
 
+// Helper: Build equipment booking recipients — always includes the booking creator (userEmail), Book For, and Supervisor
+const getEquipmentBookingRecipients = (booking) => {
+  const bookFor = extractBookForEmails(booking);
+  const creator = (booking.userEmail || '').trim().toLowerCase();
+  const supervisor = (booking.supervisorEmail || '').trim().toLowerCase();
+  return [...new Set([creator, ...bookFor, supervisor].filter(Boolean))];
+};
+
 // Helper: Sanitize single-line ICS text values to prevent header/line injection
 const sanitizeIcsText = (val) =>
   String(val ?? '')
@@ -320,6 +330,7 @@ const newBookingHtml = (b) => {
     <div class="field"><div class="lbl">Book For</div><div class="val">${escapeHtml(bookForStr)}</div></div>
     <div class="field"><div class="lbl">Supervisor</div><div class="val">${escapeHtml(b.supervisorEmail || '—')}</div></div>
     <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(b.reason || '—')}</div></div>
+    ${b.duplicateEquipmentNote ? `<div class="field"><div class="lbl">Extra Equipment Justification</div><div class="val" style="color:#fb923c">${escapeHtml(b.duplicateEquipmentNote)}</div></div>` : ''}
     ${b.specialRequirement ? `<div class="field"><div class="lbl">Special Requirement</div><div class="val" style="color:#fbbf24">${escapeHtml(b.specialRequirement)}</div></div>` : ''}
     <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(b.id)}</div></div>
   `, 'Room Booking Confirmation');
@@ -346,6 +357,7 @@ const statusUpdateHtml = (b) => {
     </div>
     <hr class="divider"/>
     <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(b.reason || '—')}</div></div>
+    ${b.duplicateEquipmentNote ? `<div class="field"><div class="lbl">Extra Equipment Justification</div><div class="val" style="color:#fb923c">${escapeHtml(b.duplicateEquipmentNote)}</div></div>` : ''}
     ${b.specialRequirement ? `<div class="field"><div class="lbl">Special Requirement</div><div class="val" style="color:#fbbf24">${escapeHtml(b.specialRequirement)}</div></div>` : ''}
     ${b.adminReason ? `<div class="field"><div class="lbl">Note / Reason</div><div class="val" style="color:#f87171">${escapeHtml(b.adminReason)}</div></div>` : ''}
     <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(b.id)}</div></div>
@@ -373,6 +385,7 @@ const equipmentBookingHtml = (b, heading = 'Equipment Booking Confirmed') => {
     <div class="field"><div class="lbl">Book For</div><div class="val">${escapeHtml(bookForStr)}</div></div>
     <div class="field"><div class="lbl">Supervisor</div><div class="val">${escapeHtml(b.supervisorEmail || '—')}</div></div>
     <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(b.reason || '—')}</div></div>
+    ${b.duplicateEquipmentNote ? `<div class="field"><div class="lbl">Extra Equipment Justification</div><div class="val" style="color:#fb923c">${escapeHtml(b.duplicateEquipmentNote)}</div></div>` : ''}
     ${b.specialRequirement ? `<div class="field"><div class="lbl">Special Requirement</div><div class="val" style="color:#fbbf24">${escapeHtml(b.specialRequirement)}</div></div>` : ''}
     ${b.adminReason ? `<div class="field"><div class="lbl">Admin Note</div><div class="val" style="color:#f87171">${escapeHtml(b.adminReason)}</div></div>` : ''}
     <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(b.id)}</div></div>
@@ -504,6 +517,7 @@ const sanitizeEquipmentBooking = (id, d) => {
     bookedFor: d.bookedFor || (Array.isArray(d.bookForEmails) ? d.bookForEmails.join(', ') : '') || d.userEmail || '',
     reason: d.reason || '',
     specialRequirement: d.specialRequirement || '',
+    duplicateEquipmentNote: d.duplicateEquipmentNote || '',
     status: d.status || 'Approved',
     issued: Boolean(d.issued),
     issuedAt: d.issuedAt || null,
@@ -1680,9 +1694,9 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
       console.error('[EQUIPMENT SHEETS] Error:', sheetErr.message);
     }
 
-    // 2. Send Calendar Invite to Book For + Supervisor + alert to equipment ops team (in parallel)
+    // 2. Send Calendar Invite to Booked Person (userEmail) + Book For + Supervisor + alert to equipment team (in parallel)
     try {
-      const recipients = getBookingInviteRecipients(booking);
+      const recipients = getEquipmentBookingRecipients(booking);
       const itemsText = booking.items.map(i => `${i.name} (x${i.quantity || 1})`).join(', ');
       const icsContent = buildIcsContent({
         uid: `eq-${booking.id}`,
@@ -1748,7 +1762,7 @@ app.post('/api/equipment-bookings/status', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Missing required fields for equipment status update' });
     }
 
-    const recipients = getBookingInviteRecipients(booking);
+    const recipients = getEquipmentBookingRecipients(booking);
     const itemsText = Array.isArray(booking.items)
       ? booking.items.map(i => `${i.name} (x${i.quantity || 1})`).join(', ')
       : (booking.itemsSummary || 'Equipment');

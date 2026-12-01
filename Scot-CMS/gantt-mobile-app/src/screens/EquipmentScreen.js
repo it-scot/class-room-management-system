@@ -217,6 +217,13 @@ const EquipmentScreen = ({
                   </View>
                 </View>
 
+                {!!b.duplicateEquipmentNote && (
+                  <View style={styles.noteBox}>
+                    <Ionicons name="information-circle" size={16} color={COLORS.amber} />
+                    <Text style={styles.noteText}>Extra Equipment Reason: {b.duplicateEquipmentNote}</Text>
+                  </View>
+                )}
+
                 {!!b.specialRequirement && (
                   <View style={styles.noteBox}>
                     <Ionicons name="alert-circle" size={16} color={COLORS.amber} />

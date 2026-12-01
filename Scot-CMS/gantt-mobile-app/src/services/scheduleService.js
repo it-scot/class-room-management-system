@@ -96,6 +96,7 @@ const normalizeEquipmentDoc = (id, d = {}) => {
       '',
     reason: d.reason || '',
     specialRequirement: d.specialRequirement || '',
+    duplicateEquipmentNote: d.duplicateEquipmentNote || '',
     status: d.status || 'Approved',
     issued: Boolean(d.issued),
     issuedAt: d.issuedAt || null,

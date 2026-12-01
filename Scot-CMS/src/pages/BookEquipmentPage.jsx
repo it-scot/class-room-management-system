@@ -29,6 +29,8 @@ import {
   SUPERVISOR_EMAILS,
   ALLOWED_DOMAIN,
   BOOKING_STATUS,
+  parseVenueRoom,
+  findRoomEquipmentOverlaps,
 } from '../utils/constants';
 import {
   getMinEquipmentBookingDate,
@@ -52,6 +54,7 @@ import Badge from '../components/common/Badge';
 import Spinner from '../components/common/Spinner';
 import EmptyState from '../components/common/EmptyState';
 import ConfirmDialog from '../components/common/ConfirmDialog';
+import Modal from '../components/common/Modal';
 
 const STEPS = ['Select Equipment', 'Booking Details', 'Review & Confirm'];
 
@@ -85,6 +88,8 @@ const BookEquipmentPage = () => {
   const [filterItem, setFilterItem] = useState('All');
   const [toCancel, setToCancel] = useState(null);
   const [cancelling, setCancelling] = useState(false);
+  const [duplicateModalOpen, setDuplicateModalOpen] = useState(false);
+  const [duplicateModalError, setDuplicateModalError] = useState('');
 
   const minEqDate = useMemo(() => getMinEquipmentBookingDate(), []);
   const minEqDateStr = useMemo(() => toDateInputStr(minEqDate), [minEqDate]);
@@ -110,6 +115,7 @@ const BookEquipmentPage = () => {
     locationOption: '',
     customLocation: '',
     location: '',
+    duplicateItemReasons: {},
     department: '',
     reasonCategory: '',
     customReason: '',
@@ -121,6 +127,80 @@ const BookEquipmentPage = () => {
 
   const update = (fields) => setFormData(prev => ({ ...prev, ...fields }));
   const clearErr = (field) => setErrors(e => { const n = { ...e }; delete n[field]; return n; });
+
+  // Built-in classroom equipment lookup & overlap detection for selected Venue / Location
+  const selectedVenueInfo = useMemo(
+    () => parseVenueRoom(formData.locationOption),
+    [formData.locationOption]
+  );
+
+  const roomEquipmentOverlaps = useMemo(
+    () => findRoomEquipmentOverlaps(formData.locationOption, formData.items),
+    [formData.locationOption, formData.items]
+  );
+
+  const updateDuplicateReason = (itemId, value) => {
+    setFormData((prev) => ({
+      ...prev,
+      duplicateItemReasons: {
+        ...(prev.duplicateItemReasons || {}),
+        [itemId]: value,
+      },
+    }));
+    clearErr('duplicateItemReasons');
+    if (duplicateModalError) setDuplicateModalError('');
+  };
+
+  const removeDuplicateItem = (itemId) => {
+    const remaining = formData.items.filter((i) => (i.id || i.name) !== itemId);
+    const nextReasons = { ...(formData.duplicateItemReasons || {}) };
+    delete nextReasons[itemId];
+    update({ items: remaining, duplicateItemReasons: nextReasons });
+    clearErr('duplicateItemReasons');
+
+    const remainingOverlaps = findRoomEquipmentOverlaps(formData.locationOption, remaining);
+    if (remainingOverlaps.length === 0) {
+      setDuplicateModalOpen(false);
+      setDuplicateModalError('');
+    }
+    if (remaining.length === 0) {
+      setStep(0);
+      toast('Removed duplicate item. Please select any other equipment you need.', { icon: 'ℹ️' });
+    }
+  };
+
+  const removeAllDuplicateItems = () => {
+    const overlapIds = new Set(roomEquipmentOverlaps.map((ov) => ov.itemId));
+    const remaining = formData.items.filter((i) => !overlapIds.has(i.id || i.name));
+    const nextReasons = { ...(formData.duplicateItemReasons || {}) };
+    overlapIds.forEach((id) => delete nextReasons[id]);
+    update({ items: remaining, duplicateItemReasons: nextReasons });
+    clearErr('duplicateItemReasons');
+    setDuplicateModalOpen(false);
+    setDuplicateModalError('');
+
+    if (remaining.length === 0) {
+      setStep(0);
+      toast('Removed built-in room item(s). Select another item if needed.', { icon: 'ℹ️' });
+    } else {
+      toast.success('Removed duplicate item(s) already available in the classroom.');
+    }
+  };
+
+  const handleConfirmDuplicateModal = () => {
+    const missing = roomEquipmentOverlaps.filter(
+      (ov) => ((formData.duplicateItemReasons || {})[ov.itemId] || '').trim().length < 3
+    );
+    if (missing.length > 0) {
+      setDuplicateModalError(
+        `Please enter a reason (at least 3 characters) for: ${missing.map((m) => m.itemName).join(', ')}.`
+      );
+      return;
+    }
+    setDuplicateModalError('');
+    clearErr('duplicateItemReasons');
+    setDuplicateModalOpen(false);
+  };
 
   // Regular users only see their own equipment bookings; Admins see all bookings
   const visibleBookings = useMemo(() => {
@@ -344,6 +424,10 @@ const BookEquipmentPage = () => {
     });
     if (!valid) {
       setErrors(errs);
+      if (errs.duplicateItemReasons && roomEquipmentOverlaps.length > 0) {
+        setDuplicateModalError(errs.duplicateItemReasons);
+        setDuplicateModalOpen(true);
+      }
       return;
     }
 
@@ -381,6 +465,16 @@ const BookEquipmentPage = () => {
           : (formData.reasonCategory || formData.reason || '').trim();
 
       const bookForList = formData.bookForEmails.map(e => e.trim().toLowerCase()).filter(Boolean);
+      const duplicateEquipmentReasons = roomEquipmentOverlaps.map((ov) => ({
+        itemId: ov.itemId,
+        itemName: ov.itemName,
+        builtInLabel: ov.builtInLabel,
+        reason: ((formData.duplicateItemReasons || {})[ov.itemId] || '').trim(),
+      }));
+      const duplicateEquipmentNote = duplicateEquipmentReasons
+        .map((d) => `${d.itemName} (Room already has ${d.builtInLabel}): ${d.reason}`)
+        .join(' | ');
+
       const payload = {
         userId: user.uid,
         userEmail: user.email,
@@ -395,6 +489,9 @@ const BookEquipmentPage = () => {
         department: formData.department,
         reason: resolvedReason,
         specialRequirement: (formData.specialRequirement || '').trim(),
+        ...(duplicateEquipmentReasons.length > 0
+          ? { duplicateEquipmentReasons, duplicateEquipmentNote }
+          : {}),
         bookForEmails: bookForList,
         bookedFor: bookForList.join(', '),
         supervisorEmail: formData.supervisorEmail.trim().toLowerCase(),
@@ -423,6 +520,7 @@ const BookEquipmentPage = () => {
         locationOption: '',
         customLocation: '',
         location: '',
+        duplicateItemReasons: {},
         department: '',
         reasonCategory: '',
         customReason: '',
@@ -871,7 +969,17 @@ const BookEquipmentPage = () => {
                     type="button"
                     className="btn-primary"
                     disabled={formData.items.length === 0}
-                    onClick={() => setStep(1)}
+                    onClick={() => {
+                      setStep(1);
+                      const overlaps = findRoomEquipmentOverlaps(formData.locationOption, formData.items);
+                      const hasUnanswered = overlaps.some(
+                        (ov) => ((formData.duplicateItemReasons || {})[ov.itemId] || '').trim().length < 3
+                      );
+                      if (hasUnanswered) {
+                        setDuplicateModalError('');
+                        setDuplicateModalOpen(true);
+                      }
+                    }}
                   >
                     Continue →
                   </button>
@@ -981,6 +1089,14 @@ const BookEquipmentPage = () => {
                           location: val === 'Other' ? formData.customLocation : val,
                         });
                         clearErr('location');
+                        clearErr('duplicateItemReasons');
+                        const overlaps = findRoomEquipmentOverlaps(val, formData.items);
+                        if (overlaps.length > 0) {
+                          setDuplicateModalError('');
+                          setDuplicateModalOpen(true);
+                        } else {
+                          setDuplicateModalOpen(false);
+                        }
                       }}
                     >
                       <option value="">— select venue / classroom —</option>
@@ -1018,6 +1134,96 @@ const BookEquipmentPage = () => {
                     />
                   )}
                   <ErrorMsg msg={errors.location} />
+
+                  {/* Selected Classroom Built-In Facilities Summary */}
+                  {selectedVenueInfo && (
+                    <div className="mt-2.5 rounded-xl bg-[#0e1529]/90 border border-white/[0.08] p-3 text-xs space-y-2 animate-fade-in">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Built-In Equipment in {selectedVenueInfo.buildingShort} - {selectedVenueInfo.room}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <span className={`px-2 py-0.5 rounded-md text-[11px] border ${
+                          selectedVenueInfo.details.hasMonitor
+                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/25'
+                            : 'bg-white/5 text-slate-500 border-white/5'
+                        }`}>
+                          {selectedVenueInfo.details.hasMonitor ? `${selectedVenueInfo.details.monitor} ✓` : 'No Monitor'}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-md text-[11px] border ${
+                          selectedVenueInfo.details.hasProjector
+                            ? 'bg-violet-500/15 text-violet-300 border-violet-500/25'
+                            : 'bg-white/5 text-slate-500 border-white/5'
+                        }`}>
+                          {selectedVenueInfo.details.hasProjector ? `${selectedVenueInfo.details.projector} ✓` : 'No Projector'}
+                        </span>
+                        {selectedVenueInfo.details.chromecast && (
+                          <span className="px-2 py-0.5 rounded-md text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                            Chromecast ✓
+                          </span>
+                        )}
+                        {selectedVenueInfo.details.powerExtension && (
+                          <span className="px-2 py-0.5 rounded-md text-[11px] bg-teal-500/15 text-teal-300 border border-teal-500/25">
+                            Power Extension Cable ✓
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Inline Duplicate Equipment Warning & Reason Input Box */}
+                  {roomEquipmentOverlaps.length > 0 && (
+                    <div
+                      id="duplicate-equipment-warning"
+                      className="mt-3 rounded-2xl bg-amber-500/10 border border-amber-400/40 p-4 space-y-3 animate-fade-in"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <ExclamationTriangleIcon className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                        <div className="flex-1">
+                          <p className="text-sm font-bold text-amber-200">
+                            This classroom already has{' '}
+                            {roomEquipmentOverlaps.map((o) => o.itemName).join(', ')}!
+                          </p>
+                          <p className="text-xs text-amber-200/80 mt-0.5">
+                            Please explain why you need an additional unit, or remove it from your request.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        {roomEquipmentOverlaps.map((ov) => (
+                          <div
+                            key={ov.itemId}
+                            className="rounded-xl bg-[#0b1120]/80 border border-amber-400/25 p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <label
+                                htmlFor={`dup-reason-inline-${ov.itemId}`}
+                                className="text-xs font-semibold text-amber-200"
+                              >
+                                {ov.room} already has a {ov.itemName} ({ov.builtInLabel}). Why do you need another one? *
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => removeDuplicateItem(ov.itemId)}
+                                className="text-[11px] font-semibold text-red-300 hover:text-red-200 underline"
+                              >
+                                Remove {ov.itemName}
+                              </button>
+                            </div>
+                            <textarea
+                              id={`dup-reason-inline-${ov.itemId}`}
+                              rows={2}
+                              className="input resize-none text-xs"
+                              placeholder={`Explain why you need an extra ${ov.itemName} in ${ov.room}…`}
+                              value={(formData.duplicateItemReasons || {})[ov.itemId] || ''}
+                              onChange={(e) => updateDuplicateReason(ov.itemId, e.target.value)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <ErrorMsg msg={errors.duplicateItemReasons} />
+                    </div>
+                  )}
                 </div>
 
                 {/* Department */}
@@ -1178,6 +1384,14 @@ const BookEquipmentPage = () => {
                     ['Date', formatDate(formData.date)],
                     ['Time', `${formData.startTime} – ${formData.endTime}`],
                     ['Venue / Location', formData.location],
+                    ...(roomEquipmentOverlaps.length > 0
+                      ? [[
+                          'Extra Equipment Justification',
+                          roomEquipmentOverlaps
+                            .map((ov) => `${ov.itemName} (Room has ${ov.builtInLabel}): ${(formData.duplicateItemReasons || {})[ov.itemId] || ''}`)
+                            .join(' | '),
+                        ]]
+                      : []),
                     ['Department', formData.department],
                     ['Reason', formData.reasonCategory === 'Other' ? formData.customReason : formData.reasonCategory],
                     ...(formData.specialRequirement?.trim() ? [['Special Requirement', formData.specialRequirement.trim()]] : []),
@@ -1292,6 +1506,11 @@ const BookEquipmentPage = () => {
                       <p><span className="text-slate-500">Book For:</span> <span className="text-emerald-300">{b.bookedFor || b.userEmail}</span></p>
                       <p><span className="text-slate-500">Supervisor:</span> {b.supervisorEmail}</p>
                       <p><span className="text-slate-500">Reason:</span> {b.reason}</p>
+                      {b.duplicateEquipmentNote && (
+                        <p className="text-amber-300">
+                          <span className="text-amber-500 font-semibold">Extra Equipment Reason:</span> {b.duplicateEquipmentNote}
+                        </p>
+                      )}
                       {b.specialRequirement && (
                         <p className="text-amber-300"><span className="text-amber-500">Special Req:</span> {b.specialRequirement}</p>
                       )}
@@ -1316,6 +1535,87 @@ const BookEquipmentPage = () => {
           )}
         </div>
       )}
+
+      {/* Pop-Up Modal: Classroom Already Has Selected Equipment */}
+      <Modal
+        isOpen={duplicateModalOpen && roomEquipmentOverlaps.length > 0}
+        onClose={() => setDuplicateModalOpen(false)}
+        title="Classroom Already Has This Equipment"
+        size="md"
+      >
+        <div className="space-y-4 animate-fade-in">
+          <div className="flex items-start gap-3 rounded-xl bg-amber-500/15 border border-amber-400/35 p-3.5">
+            <ExclamationTriangleIcon className="w-6 h-6 text-amber-400 shrink-0 mt-0.5" />
+            <div className="text-sm text-amber-100">
+              <p className="font-bold text-amber-200">
+                {selectedVenueInfo
+                  ? `${selectedVenueInfo.buildingShort} - ${selectedVenueInfo.room}`
+                  : formData.location}{' '}
+                already has{' '}
+                {roomEquipmentOverlaps.map((ov) => `${ov.itemName} (${ov.builtInLabel})`).join(', ')}.
+              </p>
+              <p className="text-xs text-amber-200/80 mt-1">
+                Please provide a reason explaining why you need an additional one, or remove the duplicate item from your booking.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {roomEquipmentOverlaps.map((ov) => (
+              <div
+                key={ov.itemId}
+                className="rounded-xl bg-surface-900/80 border border-white/10 p-3.5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={`dup-reason-modal-${ov.itemId}`}
+                    className="text-xs font-semibold text-white"
+                  >
+                    This classroom already has a {ov.itemName}. Why do you need another one? *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => removeDuplicateItem(ov.itemId)}
+                    className="text-[11px] font-semibold text-red-400 hover:text-red-300 shrink-0"
+                  >
+                    Remove
+                  </button>
+                </div>
+                <textarea
+                  id={`dup-reason-modal-${ov.itemId}`}
+                  rows={3}
+                  className="input resize-none text-sm"
+                  placeholder={`e.g. Need an extra ${ov.itemName} for dual display / backup / larger setup…`}
+                  value={(formData.duplicateItemReasons || {})[ov.itemId] || ''}
+                  onChange={(e) => updateDuplicateReason(ov.itemId, e.target.value)}
+                />
+              </div>
+            ))}
+          </div>
+
+          {duplicateModalError && (
+            <p className="text-xs text-red-400 animate-fade-in">{duplicateModalError}</p>
+          )}
+
+          <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={removeAllDuplicateItems}
+              className="btn-secondary flex-1 text-red-300 border-red-500/30 hover:bg-red-500/15"
+            >
+              Remove Duplicate {roomEquipmentOverlaps.length > 1 ? 'Items' : 'Item'}
+            </button>
+            <button
+              type="button"
+              id="confirm-duplicate-reason-btn"
+              onClick={handleConfirmDuplicateModal}
+              className="btn-primary flex-1"
+            >
+              Save Reason & Continue
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       <ConfirmDialog
         isOpen={!!toCancel}

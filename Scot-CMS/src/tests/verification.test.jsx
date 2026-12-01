@@ -414,6 +414,44 @@ describe('End-to-End Requirement Verification', () => {
       mockAuthState.role = 'admin';
     });
 
+    it('BookEquipmentPage pops up duplicate equipment modal and reason box when classroom already has selected item', () => {
+      render(
+        <MemoryRouter>
+          <BookEquipmentPage />
+        </MemoryRouter>
+      );
+
+      // Select Projector on Step 0 and proceed to Step 1
+      const projectorCards = screen.getAllByText('Projector');
+      fireEvent.click(projectorCards[projectorCards.length - 1]);
+      fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
+
+      // Choose Building 1 - Classroom 101 (which already has Projector 1 built in)
+      const venueSelect = screen.getByLabelText(/Venue \/ Location/i);
+      fireEvent.change(venueSelect, { target: { value: 'Building 1 - Classroom 101' } });
+
+      // Pop-up modal must appear asking why another Projector is needed
+      expect(screen.getByText(/Classroom Already Has This Equipment/i)).toBeInTheDocument();
+      const modalTextarea = screen.getByLabelText(/This classroom already has a Projector\. Why do you need another one\?/i);
+      expect(modalTextarea).toBeInTheDocument();
+
+      // Submitting empty reason shows modal error
+      fireEvent.click(screen.getByRole('button', { name: /Save Reason & Continue/i }));
+      expect(screen.getByText(/Please enter a reason \(at least 3 characters\) for: Projector/i)).toBeInTheDocument();
+
+      // Enter justification reason and confirm
+      fireEvent.change(modalTextarea, { target: { value: 'Dual projection setup for guest seminar' } });
+      fireEvent.click(screen.getByRole('button', { name: /Save Reason & Continue/i }));
+
+      // Modal closes and inline warning retains the entered reason
+      expect(screen.queryByText(/Classroom Already Has This Equipment/i)).not.toBeInTheDocument();
+      expect(screen.getByDisplayValue('Dual projection setup for guest seminar')).toBeInTheDocument();
+
+      // Switching venue to Building 2 - Library (No Projector) clears the duplicate warning
+      fireEvent.change(venueSelect, { target: { value: 'Building 2 - Library' } });
+      expect(screen.queryByText(/This classroom already has Projector!/i)).not.toBeInTheDocument();
+    });
+
     it('PDF and Excel exporters run cleanly without errors', () => {
       const sampleRooms = [
         {

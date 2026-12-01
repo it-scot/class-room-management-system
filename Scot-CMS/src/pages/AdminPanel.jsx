@@ -1165,6 +1165,9 @@ const AdminPanel = () => {
                           ))}
                         </div>
                         <p className="text-xs text-slate-400">Venue: {b.location || '—'} · {b.reason}</p>
+                        {b.duplicateEquipmentNote && (
+                          <p className="text-xs text-orange-300 mt-0.5">Extra Eq. Reason: {b.duplicateEquipmentNote}</p>
+                        )}
                         {b.specialRequirement && (
                           <p className="text-xs text-amber-400 mt-0.5">Note: {b.specialRequirement}</p>
                         )}

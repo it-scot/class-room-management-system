@@ -27,6 +27,7 @@ export const downloadEquipmentExcelReport = (bookings, dateFrom = '', dateTo = '
       'Location / Venue': b.location || '',
       'Department': b.department || '',
       'Reason': b.reason || '',
+      'Extra Equipment Justification': b.duplicateEquipmentNote || '',
       'Special Requirement': b.specialRequirement || '',
       'Book For': b.bookedFor || (Array.isArray(b.bookForEmails) ? b.bookForEmails.join(', ') : '') || b.userEmail || '',
       'Supervisor Email': b.supervisorEmail || '',

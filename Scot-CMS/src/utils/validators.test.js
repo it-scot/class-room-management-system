@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { format, addDays } from 'date-fns';
 import { validateBooking, validateEquipmentBooking, validateDomain } from './validators';
 import { isWithinOneHourBuffer, getAvailableStartSlots } from './dateHelpers';
+import { findRoomEquipmentOverlaps } from './constants';
 
 describe('Date & Booking Validators', () => {
   it('enforces @scot.lk domain strictly', () => {
@@ -91,5 +92,64 @@ describe('Date & Booking Validators', () => {
       supervisorEmail: 'duminda@scot.lk',
     });
     expect(passRes.valid).toBe(true);
+  });
+
+  it('detects built-in room equipment overlaps and requires a justification reason', () => {
+    const inThreeDays = format(addDays(new Date(), 3), 'yyyy-MM-dd');
+
+    // Classroom 101 has Monitor 1 with HDMI, Projector 1, and Power Extension Cable
+    const overlapsC101 = findRoomEquipmentOverlaps('Building 1 - Classroom 101', [
+      { id: 'projector', name: 'Projector', quantity: 1 },
+      { id: 'camera', name: 'Camera', quantity: 1 },
+    ]);
+    expect(overlapsC101).toHaveLength(1);
+    expect(overlapsC101[0].itemName).toBe('Projector');
+    expect(overlapsC101[0].builtInLabel).toBe('Projector 1');
+
+    // Library has NO Projector, so booking a Projector there has no overlap
+    const overlapsLib = findRoomEquipmentOverlaps('Building 2 - Library', [
+      { id: 'projector', name: 'Projector', quantity: 1 },
+    ]);
+    expect(overlapsLib).toHaveLength(0);
+
+    // Library HAS Power Extension Cable, so booking Extension Cord triggers overlap
+    const overlapsLibExt = findRoomEquipmentOverlaps('Building 2 - Library', [
+      { id: 'extension-cord', name: 'Extension Cord', quantity: 1 },
+    ]);
+    expect(overlapsLibExt).toHaveLength(1);
+    expect(overlapsLibExt[0].builtInLabel).toBe('Power Extension Cable');
+
+    // Validation fails without justification when booking Projector in Classroom 101
+    const missingReason = validateEquipmentBooking({
+      items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
+      date: inThreeDays,
+      startTime: '09:00',
+      endTime: '11:00',
+      department: 'Admin Department',
+      reasonCategory: 'Class Conduction',
+      locationOption: 'Building 1 - Classroom 101',
+      location: 'Building 1 - Classroom 101',
+      duplicateItemReasons: {},
+      bookForEmails: ['kasun@scot.lk'],
+      supervisorEmail: 'duminda@scot.lk',
+    });
+    expect(missingReason.valid).toBe(false);
+    expect(missingReason.errors.duplicateItemReasons).toContain('Projector');
+
+    // Validation passes once justification is provided
+    const withReason = validateEquipmentBooking({
+      items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
+      date: inThreeDays,
+      startTime: '09:00',
+      endTime: '11:00',
+      department: 'Admin Department',
+      reasonCategory: 'Class Conduction',
+      locationOption: 'Building 1 - Classroom 101',
+      location: 'Building 1 - Classroom 101',
+      duplicateItemReasons: { projector: 'Need a second projector for dual-screen demo' },
+      bookForEmails: ['kasun@scot.lk'],
+      supervisorEmail: 'duminda@scot.lk',
+    });
+    expect(withReason.valid).toBe(true);
   });
 });
