@@ -307,7 +307,7 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(sendMailMock.mock.calls[0][0].to).toContain('disitha@scot.lk');
     });
 
-    it('POST /api/gantt/room/ready requires API key and sends individual room ready & key handover email', async () => {
+    it('POST /api/gantt/room/ready requires API key and sends individual room ready & key handover email to all 4 managers', async () => {
       const unauthRes = await request(app)
         .post('/api/gantt/room/ready')
         .send({ id: 'room_ready_1' });
@@ -337,10 +337,12 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(sendMailMock).toHaveBeenCalledTimes(1);
       expect(sendMailMock.mock.calls[0][0].to).toContain('ishan.madhuranga@scot.lk');
       expect(sendMailMock.mock.calls[0][0].to).toContain('disitha@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].to).toContain('menura@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].to).toContain('krishan@scot.lk');
       expect(sendMailMock.mock.calls[0][0].subject).toContain('Room Ready');
     });
 
-    it('POST /api/gantt/acknowledge requires API key and emails manager when staff Mark as Read', async () => {
+    it('POST /api/gantt/acknowledge requires API key and records Seen WITHOUT sending an email', async () => {
       const unauthRes = await request(app)
         .post('/api/gantt/acknowledge')
         .send({ bookingId: 'room_ack_1' });
@@ -363,10 +365,9 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.ok).toBe(true);
-      expect(sendMailMock).toHaveBeenCalledTimes(1);
-      expect(sendMailMock.mock.calls[0][0].to).toContain('ishan.madhuranga@scot.lk');
-      expect(sendMailMock.mock.calls[0][0].to).toContain('disitha@scot.lk');
-      expect(sendMailMock.mock.calls[0][0].subject).toContain('Marked as Read');
+      expect(res.body.emailSent).toBe(false);
+      expect(res.body.notified).toEqual([]);
+      expect(sendMailMock).not.toHaveBeenCalled();
     });
 
     it('POST /api/gantt/overdue-warning requires API key and sends urgent key & room not taken warning email', async () => {
@@ -421,6 +422,12 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(readyRes.status).toBe(200);
       expect(readyRes.body.ok).toBe(true);
       expect(readyRes.body.emailSent).toBe(true);
+      expect(readyRes.body.notified).toEqual([
+        'ishan.madhuranga@scot.lk',
+        'disitha@scot.lk',
+        'menura@scot.lk',
+        'krishan@scot.lk',
+      ]);
 
       const issueRes = await request(app)
         .post('/api/gantt/equipment/issue')
@@ -450,11 +457,9 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
         });
       expect(ackRes.status).toBe(200);
       expect(ackRes.body.ok).toBe(true);
-      expect(ackRes.body.emailSent).toBe(true);
+      expect(ackRes.body.emailSent).toBe(false);
       expect(ackRes.body.readSource).toBe('scroll');
-      expect(sendMailMock).toHaveBeenCalledTimes(3);
-      expect(sendMailMock.mock.calls[2][0].html).toContain('Auto-Read on Scroll');
-      expect(sendMailMock.mock.calls[2][0].html).toContain('Still Pending');
+      expect(sendMailMock).toHaveBeenCalledTimes(2);
     });
   });
 });

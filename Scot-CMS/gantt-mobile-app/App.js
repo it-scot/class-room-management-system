@@ -494,7 +494,7 @@ function ScotMobileApp() {
       showToast({
         id: `ack-${booking.id}-${Date.now()}`,
         title: `Marked as Read: ${bookingType === 'equipment' ? 'Equipment' : booking.room}`,
-        body: `Recorded at ${readTimeStr} & emailed manager`,
+        body: `Recorded live at ${readTimeStr}`,
       });
     }
   };
@@ -562,7 +562,7 @@ function ScotMobileApp() {
     showToast({
       id: `ack-batch-${Date.now()}`,
       title: `Marked ${unreadItems.length} ${bookingType === 'equipment' ? 'equipment items' : 'rooms'} as Read`,
-      body: `Recorded at ${readTimeStr} & emailed manager`,
+      body: `Recorded live at ${readTimeStr}`,
     });
   };
 
@@ -943,7 +943,7 @@ function ScotMobileApp() {
         title: `Done: ${targetBooking.room || 'Room'} Ready & Key Handed Over`,
         body: result?.emailWarning
           ? `Saved live, but email not sent: ${result.emailWarning}`
-          : 'Locked live & automated email sent to ishan.madhuranga@scot.lk & disitha@scot.lk',
+          : 'Locked live & emailed ishan, disitha, menura & krishan',
       });
     } catch (err) {
       setSyncError(err?.message || 'Could not confirm room ready. Please retry.');

@@ -24,6 +24,12 @@ const EQUIPMENT_ISSUED_NOTIFY_EMAILS = [
   'ishan.madhuranga@scot.lk',
   'disitha@scot.lk',
 ];
+const ROOM_READY_NOTIFY_EMAILS = [
+  'ishan.madhuranga@scot.lk',
+  'disitha@scot.lk',
+  'menura@scot.lk',
+  'krishan@scot.lk',
+];
 const ALLOWED_DOMAIN = 'scot.lk';
 
 const GANTT_BUILDINGS = {
@@ -842,7 +848,7 @@ app.post('/api/gantt/equipment/issue', requireMobileAppOrApiKey, async (req, res
   }
 });
 
-// Mark Individual Classroom Booking as Ready & Class Key Handed Over → Lock in Firestore + Auto-Email ishan.madhuranga@scot.lk & disitha@scot.lk
+// Mark Individual Classroom Booking as Ready & Class Key Handed Over → Lock in Firestore + Auto-Email operations managers (ishan.madhuranga, disitha, menura, krishan)
 app.post('/api/gantt/room/ready', requireMobileAppOrApiKey, async (req, res) => {
   try {
     const booking = req.body || {};
@@ -936,12 +942,12 @@ app.post('/api/gantt/room/ready', requireMobileAppOrApiKey, async (req, res) => 
       const transporter = getTransporter();
       await transporter.sendMail({
         from: `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
-        to: EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '),
+        to: ROOM_READY_NOTIFY_EMAILS.join(', '),
         subject: `[${APP_TAG}] 🔑 Room Ready & Key Handed Over: ${roomLabel} (${stored.date || ''} ${stored.startTime || ''})`,
         html: roomReadyHtml,
       });
       emailSent = true;
-      console.log('[ROOM READY EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '));
+      console.log('[ROOM READY EMAIL SENT] →', ROOM_READY_NOTIFY_EMAILS.join(', '));
       if (readyDocRef) {
         await readyDocRef.set({ readyEmailSent: true }, { merge: true }).catch(() => {});
       }
@@ -958,7 +964,7 @@ app.post('/api/gantt/room/ready', requireMobileAppOrApiKey, async (req, res) => 
       staffName,
       emailSent,
       ...(emailWarning ? { emailWarning } : {}),
-      notified: emailSent ? EQUIPMENT_ISSUED_NOTIFY_EMAILS : [],
+      notified: emailSent ? ROOM_READY_NOTIFY_EMAILS : [],
     });
   } catch (error) {
     console.error('[ROOM READY] Unexpected error:', error);
@@ -966,7 +972,7 @@ app.post('/api/gantt/room/ready', requireMobileAppOrApiKey, async (req, res) => 
   }
 });
 
-// Mark Individual Booking as Read → Persist in Firestore + Auto-Email Manager (ishan.madhuranga@scot.lk & disitha@scot.lk)
+// Mark Individual Booking as Read → Persist in Firestore ONLY (no Seen email sent; emails are sent only on Room Ready / Equipment Issued / Overdue)
 app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) => {
   try {
     const payload = req.body || {};
@@ -983,101 +989,34 @@ app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) =>
     const minutesBeforeStart = typeof payload.minutesBeforeStart === 'number' ? payload.minutesBeforeStart : null;
     const onTime = minutesBeforeStart === null ? true : minutesBeforeStart >= 0;
 
-    let ackRef = null;
     if (hasFirebaseAdmin()) {
       try {
         const db = getFirestore();
         const docId = `${bookingType}_${payload.bookingId}_${ackType}`;
-        ackRef = db.collection('staff_acknowledgements').doc(docId);
+        const ackRef = db.collection('staff_acknowledgements').doc(docId);
         const snap = await ackRef.get();
-        if (snap.exists && snap.data()?.readEmailSent) {
-          return res.json({
-            ok: true,
-            bookingId: payload.bookingId,
-            alreadyNotified: true,
-            emailSent: false,
-            notified: [],
-          });
+        if (!snap.exists) {
+          await ackRef.set(
+            {
+              bookingId: String(payload.bookingId),
+              bookingType,
+              ackType,
+              readSource,
+              title,
+              date: String(payload.date || ''),
+              startTime: String(payload.startTime || ''),
+              endTime: String(payload.endTime || ''),
+              staffName,
+              acknowledgedAt,
+              minutesBeforeStart: minutesBeforeStart ?? 0,
+              onTime,
+            },
+            { merge: true }
+          );
         }
-        await ackRef.set(
-          {
-            bookingId: String(payload.bookingId),
-            bookingType,
-            ackType,
-            readSource,
-            title,
-            date: String(payload.date || ''),
-            startTime: String(payload.startTime || ''),
-            endTime: String(payload.endTime || ''),
-            staffName,
-            acknowledgedAt,
-            minutesBeforeStart: minutesBeforeStart ?? 0,
-            onTime,
-          },
-          { merge: true }
-        );
       } catch (fsErr) {
         console.warn('[ACK READ] Firestore update skipped:', fsErr.message);
       }
-    }
-
-    const timeFormatted = new Date(acknowledgedAt).toLocaleString('en-LK', { timeZone: 'Asia/Colombo' });
-    const timingLine =
-      minutesBeforeStart !== null
-        ? minutesBeforeStart >= 0
-          ? `${minutesBeforeStart} min before start (On Time ✓)`
-          : `${Math.abs(minutesBeforeStart)} min after start`
-        : 'Confirmed';
-    const readMethodLabel =
-      readSource === 'scroll'
-        ? 'Auto-Read on Scroll (viewed on screen)'
-        : 'Manual Mark as Read';
-    const pendingWorkLabel =
-      bookingType === 'equipment'
-        ? 'Seen · Equipment Issue Still Pending'
-        : 'Seen · Room Ready / Key Handover Still Pending';
-
-    const readHtml = base(
-      `
-      <h2 style="color:#e2e8f0;margin-top:0">👀 Booking Seen by Supporting Staff</h2>
-      <p style="color:#94a3b8;font-size:14px;margin-bottom:24px">
-        Supporting staff have viewed this scheduled ${bookingType === 'equipment' ? 'equipment request' : 'classroom booking'} in the SCOT Live Schedule app.
-        <br/><strong style="color:#fbbf24">Note:</strong> Work is not marked complete until staff tap <em>${bookingType === 'equipment' ? 'Mark as Issued' : 'Mark Ready'}</em>.
-      </p>
-      <div class="grid">
-        <div class="field"><div class="lbl">${bookingType === 'equipment' ? 'Equipment' : 'Classroom'}</div><div class="val">${escapeHtml(title)}</div></div>
-        <div class="field"><div class="lbl">Viewed By</div><div class="val" style="color:#34d399">${escapeHtml(staffName)}</div></div>
-        <div class="field"><div class="lbl">Date</div><div class="val">${escapeHtml(payload.date || '—')}</div></div>
-        <div class="field"><div class="lbl">Session Time</div><div class="val">${escapeHtml(payload.startTime || '')} – ${escapeHtml(payload.endTime || '')}</div></div>
-        <div class="field"><div class="lbl">Seen At</div><div class="val">${escapeHtml(timeFormatted)}</div></div>
-        <div class="field"><div class="lbl">Response Timing</div><div class="val">${escapeHtml(timingLine)}</div></div>
-        <div class="field"><div class="lbl">Detection Method</div><div class="val">${escapeHtml(readMethodLabel)}</div></div>
-        <div class="field"><div class="lbl">Work Status</div><div class="val" style="color:#fbbf24">${escapeHtml(pendingWorkLabel)}</div></div>
-      </div>
-      <hr class="divider"/>
-      <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(payload.bookingId)}</div></div>
-      `,
-      'Staff Read Confirmation'
-    );
-
-    let emailSent = false;
-    let emailWarning = '';
-    try {
-      const transporter = getTransporter();
-      await transporter.sendMail({
-        from: `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
-        to: EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '),
-        subject: `[${APP_TAG}] 👀 Marked as Read: ${title} (${payload.date || ''} ${payload.startTime || ''})`,
-        html: readHtml,
-      });
-      emailSent = true;
-      console.log('[MARKED AS READ EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '));
-      if (ackRef) {
-        await ackRef.set({ readEmailSent: true }, { merge: true }).catch(() => {});
-      }
-    } catch (mailErr) {
-      emailWarning = mailErr.message || 'SMTP email delivery failed';
-      console.error('[MARKED AS READ EMAIL] Error:', mailErr.message);
     }
 
     res.json({
@@ -1085,9 +1024,8 @@ app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) =>
       bookingId: payload.bookingId,
       readSource,
       acknowledgedAt,
-      emailSent,
-      ...(emailWarning ? { emailWarning } : {}),
-      notified: emailSent ? EQUIPMENT_ISSUED_NOTIFY_EMAILS : [],
+      emailSent: false,
+      notified: [],
     });
   } catch (error) {
     console.error('[ACK READ] Unexpected error:', error);

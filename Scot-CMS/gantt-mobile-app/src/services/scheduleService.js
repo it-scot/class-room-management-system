@@ -302,18 +302,17 @@ export const recordStaffAcknowledgement = async ({
     }
   }
 
-  // Trigger individual automated "Marked as Read" email to managers (zero manual API key required)
-  let emailSent = false;
+  // Only fall back to backend `/api/gantt/acknowledge` for Firestore persistence if direct DB write failed (no Seen email is sent).
   const base = normalizeUrl(portalUrl);
   const key = String(apiKey || '').trim();
-  if (record.ackType === 'read' && base && bookingId) {
+  if (!savedToDb && record.ackType === 'read' && base && bookingId) {
     try {
       const headers = {
         'Content-Type': 'application/json',
         'x-scot-app': 'scot-live-schedule',
         ...(key ? { 'x-api-key': key } : {}),
       };
-      const res = await fetchWithTimeout(
+      await fetchWithTimeout(
         `${base}/api/gantt/acknowledge`,
         {
           method: 'POST',
@@ -322,14 +321,12 @@ export const recordStaffAcknowledgement = async ({
         },
         15000
       );
-      const data = await res.json().catch(() => ({}));
-      emailSent = Boolean(res.ok && data.ok);
     } catch (err) {
-      console.warn('[API /gantt/acknowledge] Email dispatch fallback:', err?.message || err);
+      console.warn('[API /gantt/acknowledge] Persistence fallback:', err?.message || err);
     }
   }
 
-  return { savedToDb, emailSent, record };
+  return { savedToDb, emailSent: false, record };
 };
 
 /**
