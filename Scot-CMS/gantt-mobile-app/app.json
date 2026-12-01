@@ -3,7 +3,16 @@
     "name": "SCOT Live Schedule",
     "slug": "scot-gantt-mobile",
     "owner": "scot-it",
-    "version": "1.0.1",
+    "version": "1.0.2",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/49df015f-78c9-4d6f-a967-5455c941f307",
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -29,7 +38,7 @@
     },
     "android": {
       "package": "lk.scot.liveschedule",
-      "versionCode": 2,
+      "versionCode": 3,
       "icon": "./assets/icon.png",
       "permissions": [
         "POST_NOTIFICATIONS",

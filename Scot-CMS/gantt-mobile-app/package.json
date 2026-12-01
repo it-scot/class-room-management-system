@@ -19,6 +19,7 @@
     "expo-print": "~14.1.4",
     "expo-sharing": "~13.1.5",
     "expo-status-bar": "~2.2.3",
+    "expo-updates": "~0.28.18",
     "firebase": "^13.4.0",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",

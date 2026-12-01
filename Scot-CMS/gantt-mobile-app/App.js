@@ -19,8 +19,10 @@ import {
   Platform,
   ActivityIndicator,
   RefreshControl,
+  AppState,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as Updates from 'expo-updates';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { format, addDays, subDays, parseISO } from 'date-fns';
@@ -200,6 +202,9 @@ function ScotMobileApp() {
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
   const [alertFeed, setAlertFeed] = useState([]);
   const [liveToast, setLiveToast] = useState(null);
+  const [otaUpdateReady, setOtaUpdateReady] = useState(false);
+  const [otaReloading, setOtaReloading] = useState(false);
+  const lastOtaCheckRef = useRef(0);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [syncError, setSyncError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -267,6 +272,50 @@ function ScotMobileApp() {
   useEffect(() => {
     staffNameRef.current = staffName;
   }, [staffName]);
+
+  // Automatic Over-The-Air (EAS Update) check on launch & foreground resume (native production APKs only)
+  useEffect(() => {
+    if (Platform.OS === 'web' || __DEV__ || !Updates.isEnabled) return undefined;
+
+    let cancelled = false;
+    const checkOtaUpdate = async (force = false) => {
+      const nowTs = Date.now();
+      if (!force && nowTs - lastOtaCheckRef.current < 5 * 60 * 1000) return;
+      lastOtaCheckRef.current = nowTs;
+      try {
+        const res = await Updates.checkForUpdateAsync();
+        if (res.isAvailable && !cancelled) {
+          await Updates.fetchUpdateAsync();
+          if (!cancelled) {
+            setOtaUpdateReady(true);
+          }
+        }
+      } catch {
+        // Silently ignore offline / transient OTA check failures
+      }
+    };
+
+    checkOtaUpdate(true);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        checkOtaUpdate(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+      sub?.remove?.();
+    };
+  }, []);
+
+  const handleApplyOtaUpdate = async () => {
+    if (otaReloading) return;
+    setOtaReloading(true);
+    try {
+      await Updates.reloadAsync();
+    } catch {
+      setOtaReloading(false);
+    }
+  };
 
   // Load local caches on launch (zero login required)
   useEffect(() => {
@@ -1381,6 +1430,54 @@ function ScotMobileApp() {
           />
         }
       >
+        {/* Over-The-Air Update Ready Banner (1-tap reload to apply latest GitHub push) */}
+        {otaUpdateReady && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={handleApplyOtaUpdate}
+            disabled={otaReloading}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              backgroundColor: 'rgba(16, 185, 129, 0.16)',
+              borderColor: 'rgba(52, 211, 153, 0.5)',
+              borderWidth: 1,
+              borderRadius: 16,
+              paddingHorizontal: 14,
+              paddingVertical: 11,
+              marginBottom: 12,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+              <Ionicons name="cloud-download-outline" size={20} color="#6ee7b7" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>
+                  New App Update Ready
+                </Text>
+                <Text style={{ color: '#a7f3d0', fontSize: 11.5 }}>
+                  Tap Restart to load the latest SCOT Live Schedule update.
+                </Text>
+              </View>
+            </View>
+            <View
+              style={{
+                backgroundColor: '#059669',
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 10,
+              }}
+            >
+              {otaReloading ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>Restart</Text>
+              )}
+            </View>
+          </TouchableOpacity>
+        )}
+
         {/* One-Tap Live Notification Permission Banner on Web (browsers require a tap to grant push & audio) */}
         {Platform.OS === 'web' && alertsEnabled && notifPerm === 'default' && (
           <TouchableOpacity
