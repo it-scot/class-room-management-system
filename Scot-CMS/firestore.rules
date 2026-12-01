@@ -82,7 +82,7 @@ service cloud.firestore {
     match /staff_acknowledgements/{ackId} {
       allow read: if true;
       allow create: if request.resource.data.keys().hasOnly([
-                         'bookingId', 'bookingType', 'ackType', 'title',
+                         'bookingId', 'bookingType', 'ackType', 'readSource', 'title',
                          'date', 'startTime', 'endTime', 'staffName',
                          'acknowledgedAt', 'minutesBeforeStart', 'onTime'
                        ]) &&

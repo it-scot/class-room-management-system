@@ -868,6 +868,7 @@ const AdminPanel = () => {
                                   }`}
                                 >
                                   {r.readLeadLabel}
+                                  {r.readSourceLabel ? ` · ${r.readSourceLabel}` : ''}
                                 </p>
                               </div>
                             ) : (

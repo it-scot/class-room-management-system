@@ -36,11 +36,16 @@ export const formatTimeRange12h = (startTime, endTime) => {
 };
 
 /**
- * Format an ISO timestamp into readable local clock time (e.g., "7:42 AM").
+ * Format an ISO timestamp or Firestore Timestamp into readable local clock time (e.g., "7:42 AM").
  */
-export const formatClockTime = (isoStr) => {
-  if (!isoStr) return '—';
-  const dt = new Date(isoStr);
+export const formatClockTime = (isoOrTs) => {
+  if (!isoOrTs) return '—';
+  const dt =
+    typeof isoOrTs?.toDate === 'function'
+      ? isoOrTs.toDate()
+      : typeof isoOrTs?.seconds === 'number'
+        ? new Date(isoOrTs.seconds * 1000)
+        : new Date(isoOrTs);
   if (Number.isNaN(dt.getTime())) return '—';
   return dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 };
@@ -182,11 +187,31 @@ export const buildStaffKPIReport = ({
     return true;
   };
 
-  // Index acknowledgements by bookingId + ackType
+  // Index acknowledgements by bookingId + ackType (and also support doc ID fallback)
   const ackByKey = new Map();
   (staffAcks || []).forEach((a) => {
-    if (a?.bookingId && a?.ackType) {
-      ackByKey.set(`${a.bookingId}:${a.ackType}`, a);
+    if (!a) return;
+    let bId = a.bookingId;
+    let aType = a.ackType;
+    if ((!bId || !aType) && typeof a.id === 'string') {
+      const m = a.id.match(/^(?:room|equipment)_(.+?)_(read|room_ready|equipment_issued)$/);
+      if (m) {
+        bId = bId || m[1];
+        aType = aType || m[2];
+      }
+    }
+    if (bId && aType) {
+      const key = `${bId}:${aType}`;
+      const existing = ackByKey.get(key);
+      // Keep the earliest recorded read timestamp if multiple entries ever exist
+      if (
+        !existing ||
+        (a.acknowledgedAt &&
+          existing.acknowledgedAt &&
+          String(a.acknowledgedAt) < String(existing.acknowledgedAt))
+      ) {
+        ackByKey.set(key, a);
+      }
     }
   });
 
@@ -278,6 +303,15 @@ export const buildStaffKPIReport = ({
         isRead,
         readAt,
         readTimeLabel: formatClockTime(readAt),
+        readSource: readAck?.readSource || (readAck ? 'manual' : isDone ? 'completed' : null),
+        readSourceLabel:
+          readAck?.readSource === 'scroll'
+            ? 'Seen on scroll'
+            : readAck
+              ? 'Marked manually'
+              : isDone
+                ? 'On completion'
+                : '',
         readLeadMin,
         readLeadLabel: formatLeadTime(readLeadMin),
         readOnTime,
@@ -394,6 +428,15 @@ export const buildStaffKPIReport = ({
         isRead,
         readAt,
         readTimeLabel: formatClockTime(readAt),
+        readSource: readAck?.readSource || (readAck ? 'manual' : isDone ? 'completed' : null),
+        readSourceLabel:
+          readAck?.readSource === 'scroll'
+            ? 'Seen on scroll'
+            : readAck
+              ? 'Marked manually'
+              : isDone
+                ? 'On issue'
+                : '',
         readLeadMin,
         readLeadLabel: formatLeadTime(readLeadMin),
         readOnTime,
