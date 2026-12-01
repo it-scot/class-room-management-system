@@ -2,6 +2,7 @@
   "expo": {
     "name": "SCOT Live Schedule",
     "slug": "scot-gantt-mobile",
+    "owner": "scot-it",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -43,6 +44,11 @@
       "bundler": "metro",
       "name": "SCOT Live Schedule",
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "49df015f-78c9-4d6f-a967-5455c941f307"
+      }
     }
   }
 }
