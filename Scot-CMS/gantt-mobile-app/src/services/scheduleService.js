@@ -225,7 +225,15 @@ export const markRoomReadyAndNotify = async (
     }
   }
 
-  return { ok: true, id: booking.id, ready: true, readyAt, firestoreUpdated };
+  return {
+    ok: true,
+    id: booking.id,
+    ready: true,
+    readyAt,
+    firestoreUpdated,
+    emailSent: false,
+    emailWarning: 'Gantt API Key is not configured — add it in IT & Admin Settings or .env to send emails.',
+  };
 };
 
 export const setRoomReadyInFirestore = async (
@@ -425,7 +433,15 @@ export const markEquipmentAsIssued = async (baseUrl, apiKey, booking) => {
     throw new Error('Could not mark equipment issued — database & portal server unavailable.');
   }
 
-  return { ok: true, id: booking.id, issued: true, issuedAt, firestoreUpdated };
+  return {
+    ok: true,
+    id: booking.id,
+    issued: true,
+    issuedAt,
+    firestoreUpdated,
+    emailSent: false,
+    emailWarning: 'Gantt API Key is not configured — add it in IT & Admin Settings or .env to send emails.',
+  };
 };
 
     // ─── Portal API Fallback Helpers (Zero-Downtime Backup) ─────────────────────

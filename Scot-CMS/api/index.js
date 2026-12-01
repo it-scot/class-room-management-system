@@ -789,6 +789,8 @@ app.post('/api/gantt/equipment/issue', requireGanttApiKey, async (req, res) => {
       ? stored.items.map((i) => `${i.name} (x${i.quantity || 1})`).join(', ')
       : (stored.itemsSummary || 'Equipment');
 
+    let emailSent = false;
+    let emailWarning = null;
     try {
       const transporter = getTransporter();
       await transporter.sendMail({
@@ -804,11 +806,13 @@ app.post('/api/gantt/equipment/issue', requireGanttApiKey, async (req, res) => {
           '✅ Equipment Issued & Ready'
         ),
       });
+      emailSent = true;
       console.log('[EQUIPMENT ISSUED EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '));
       if (docRef) {
         await docRef.set({ issuedEmailSent: true }, { merge: true }).catch(() => {});
       }
     } catch (mailErr) {
+      emailWarning = mailErr.message || 'SMTP email delivery failed';
       console.error('[EQUIPMENT ISSUED EMAIL] Error:', mailErr.message);
     }
 
@@ -817,7 +821,9 @@ app.post('/api/gantt/equipment/issue', requireGanttApiKey, async (req, res) => {
       id: booking.id,
       issued: true,
       issuedAt,
-      notified: EQUIPMENT_ISSUED_NOTIFY_EMAILS,
+      emailSent,
+      ...(emailWarning ? { emailWarning } : {}),
+      notified: emailSent ? EQUIPMENT_ISSUED_NOTIFY_EMAILS : [],
     });
   } catch (error) {
     console.error('[EQUIPMENT ISSUED] Unexpected error:', error);
@@ -913,6 +919,8 @@ app.post('/api/gantt/room/ready', requireGanttApiKey, async (req, res) => {
       'Classroom Ready & Key Handover Confirmation'
     );
 
+    let emailSent = false;
+    let emailWarning = null;
     try {
       const transporter = getTransporter();
       await transporter.sendMail({
@@ -921,11 +929,13 @@ app.post('/api/gantt/room/ready', requireGanttApiKey, async (req, res) => {
         subject: `[${APP_TAG}] 🔑 Room Ready & Key Handed Over: ${roomLabel} (${stored.date || ''} ${stored.startTime || ''})`,
         html: roomReadyHtml,
       });
+      emailSent = true;
       console.log('[ROOM READY EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '));
       if (readyDocRef) {
         await readyDocRef.set({ readyEmailSent: true }, { merge: true }).catch(() => {});
       }
     } catch (mailErr) {
+      emailWarning = mailErr.message || 'SMTP email delivery failed';
       console.error('[ROOM READY EMAIL] Error:', mailErr.message);
     }
 
@@ -935,7 +945,9 @@ app.post('/api/gantt/room/ready', requireGanttApiKey, async (req, res) => {
       ready: true,
       readyAt,
       staffName,
-      notified: EQUIPMENT_ISSUED_NOTIFY_EMAILS,
+      emailSent,
+      ...(emailWarning ? { emailWarning } : {}),
+      notified: emailSent ? EQUIPMENT_ISSUED_NOTIFY_EMAILS : [],
     });
   } catch (error) {
     console.error('[ROOM READY] Unexpected error:', error);

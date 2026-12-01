@@ -873,7 +873,7 @@ function ScotMobileApp() {
         id: `room-ready-${id}-${Date.now()}`,
         title: `Done: ${targetBooking.room || 'Room'} Ready & Key Handed Over`,
         body: result?.emailWarning
-          ? 'Saved & locked live in database.'
+          ? `Saved live, but email not sent: ${result.emailWarning}`
           : 'Locked live & automated email sent to ishan.madhuranga@scot.lk & disitha@scot.lk',
       });
     } catch (err) {
@@ -924,7 +924,9 @@ function ScotMobileApp() {
       showToast({
         id: `issued-${booking.id}-${Date.now()}`,
         title: `Issued: ${booking.itemsSummary || 'Equipment'}`,
-        body: 'Synced live & emailed ishan.madhuranga@scot.lk & disitha@scot.lk',
+        body: result?.emailWarning
+          ? `Saved live, but email not sent: ${result.emailWarning}`
+          : 'Synced live & emailed ishan.madhuranga@scot.lk & disitha@scot.lk',
       });
     } catch (err) {
       setSyncError(err.message || 'Could not save right now. Please tap again.');

@@ -546,6 +546,15 @@ export const NotificationsModal = ({
                       </Text>
                     </View>
 
+                    {/* Email Server Key Warning when Firestore is live but API Key is missing */}
+                    {isDirectDb && !String(apiKey || '').trim() && (
+                      <View style={styles.errBox}>
+                        <Text style={styles.errText}>
+                          ⚠️ Automated Manager Emails are OFF because Server Key (Gantt API Key) is empty. Open IT & Admin Settings below and paste your Gantt API Key from the Web Admin Panel so Mark Done / Issued / Read sends emails.
+                        </Text>
+                      </View>
+                    )}
+
                     <View style={styles.gridTwo}>
                       <View style={styles.infoBox}>
                         <Text style={styles.infoLabel}>LOADED SCHEDULE</Text>
