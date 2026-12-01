@@ -461,5 +461,30 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(ackRes.body.readSource).toBe('scroll');
       expect(sendMailMock).toHaveBeenCalledTimes(2);
     });
+
+    it('POST /api/gantt/push/register registers Android FCM tokens for background closed-app push notifications', async () => {
+      const unauthRes = await request(app)
+        .post('/api/gantt/push/register')
+        .send({ fcmToken: 'test_token' });
+      expect(unauthRes.status).toBe(401);
+
+      const badRes = await request(app)
+        .post('/api/gantt/push/register')
+        .set('x-scot-app', 'scot-live-schedule')
+        .send({});
+      expect(badRes.status).toBe(400);
+
+      const okRes = await request(app)
+        .post('/api/gantt/push/register')
+        .set('x-scot-app', 'scot-live-schedule')
+        .send({
+          fcmToken: 'fcm_android_token_123456',
+          platform: 'android',
+          staffName: 'Kamal - Security',
+        });
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.ok).toBe(true);
+      expect(okRes.body.registered).toBe(true);
+    });
   });
 });

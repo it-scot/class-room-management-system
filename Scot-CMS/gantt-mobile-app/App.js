@@ -48,6 +48,8 @@ import {
   requestAlertPermission,
   sendLocalNotification,
   syncNativeBackgroundReminders,
+  registerForBackgroundPushAsync,
+  subscribeNotificationTap,
 } from './src/services/notificationService';
 
 import GanttScreen from './src/screens/GanttScreen';
@@ -318,13 +320,26 @@ function ScotMobileApp() {
     })();
   }, []);
 
-  // Automatically initialize notification channels & request native OS permission on launch
+  // Automatically initialize notification channels, register device FCM push token for closed-app / lock-screen alerts,
+  // and listen for notification taps (including cold starts when app was closed).
   useEffect(() => {
-    if (Platform.OS !== 'web') {
-      initNotificationChannels();
-      requestAlertPermission().then((st) => setNotifPerm(st)).catch(() => {});
-    }
+    if (Platform.OS === 'web') return;
+    initNotificationChannels();
+    requestAlertPermission().then((st) => setNotifPerm(st)).catch(() => {});
+    return subscribeNotificationTap((data) => {
+      if (data?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(data.date))) {
+        setSelectedDate(String(data.date));
+      }
+      if (data?.tab === 'rooms' || data?.tab === 'equipment' || data?.tab === 'timeline') {
+        setActiveTab(data.tab);
+      }
+    });
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !configLoaded || !alertsEnabled || !portalUrl) return;
+    registerForBackgroundPushAsync({ portalUrl, apiKey, staffName }).catch(() => {});
+  }, [configLoaded, alertsEnabled, portalUrl, apiKey, staffName]);
 
   const handleEnableBrowserAlerts = async () => {
     const perm = await requestAlertPermission();

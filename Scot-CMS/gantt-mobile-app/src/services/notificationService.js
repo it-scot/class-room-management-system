@@ -6,6 +6,7 @@
 import { Platform, Vibration } from 'react-native';
 
 const ANDROID_CHANNEL_ID = 'scot-alerts';
+const EAS_PROJECT_ID = '49df015f-78c9-4d6f-a967-5455c941f307';
 
 let NotificationsModule = null;
 if (Platform.OS !== 'web') {
@@ -30,9 +31,14 @@ export const initNotificationChannels = async () => {
   try {
     await NotificationsModule.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
       name: 'SCOT Live Alerts',
+      description: 'Urgent classroom bookings, equipment requests, and 30-min reminders',
       importance: NotificationsModule.AndroidImportance?.MAX ?? 5,
-      vibrationPattern: [0, 260, 120, 260],
-      lightColor: '#6366f1',
+      lockscreenVisibility: NotificationsModule.AndroidNotificationVisibility?.PUBLIC ?? 1,
+      bypassDnd: true,
+      showBadge: true,
+      enableLights: true,
+      vibrationPattern: [0, 300, 120, 300],
+      lightColor: '#b91c1c',
       sound: 'default',
       enableVibrate: true,
     });
@@ -191,16 +197,19 @@ export const syncNativeBackgroundReminders = async (
   const dateTriggerType =
     NotificationsModule.SchedulableTriggerInputTypes?.DATE || 'date';
 
-  const scheduleOnce = async (key, triggerMs, title, body) => {
+  const scheduleOnce = async (key, triggerMs, title, body, data = {}) => {
     if (_scheduledNativeKeys.has(key)) return;
     if (triggerMs <= nowMs + 15000 || triggerMs > horizonMs) return;
     _scheduledNativeKeys.add(key);
     try {
       await NotificationsModule.scheduleNotificationAsync({
+        identifier: key,
         content: {
           title,
           body,
+          data,
           sound: true,
+          priority: 'max',
           ...(Platform.OS === 'android' ? { channelId: ANDROID_CHANNEL_ID } : {}),
         },
         trigger: {
@@ -222,7 +231,8 @@ export const syncNativeBackgroundReminders = async (
       `room-30m-${b.id}-${b.date}-${b.startTime}`,
       trigger30m,
       `Room Needed in 30 Min: ${b.room}`,
-      `${b.building || ''} · ${b.startTime}–${b.endTime}. Tap to open & Mark as Read.`
+      `${b.building || ''} · ${b.startTime}–${b.endTime}. Tap to open & prepare room.`,
+      { type: 'room', bookingId: b.id, date: b.date, tab: 'rooms' }
     );
   }
 
@@ -236,13 +246,133 @@ export const syncNativeBackgroundReminders = async (
       `eq-3h-${eq.id}-${eq.date}-${eq.startTime}`,
       trigger3h,
       `Equipment Prep (3 Hours): ${eq.itemsSummary || 'Equipment'}`,
-      `${eq.location || 'Campus'} at ${eq.startTime}. Prepare & Mark as Read.`
+      `${eq.location || 'Campus'} at ${eq.startTime}. Prepare equipment for handover.`,
+      { type: 'equipment', bookingId: eq.id, date: eq.date, tab: 'equipment' }
     );
     await scheduleOnce(
       `eq-30m-${eq.id}-${eq.date}-${eq.startTime}`,
       trigger30m,
       `Equipment Handover in 30 Min: ${eq.itemsSummary || 'Equipment'}`,
-      `${eq.location || 'Campus'} (${eq.startTime}–${eq.endTime}). Tap to Mark Issued.`
+      `${eq.location || 'Campus'} (${eq.startTime}–${eq.endTime}). Tap to Mark Issued.`,
+      { type: 'equipment', bookingId: eq.id, date: eq.date, tab: 'equipment' }
     );
   }
+};
+
+/**
+ * Registers this Android/iOS device for TRUE background / closed-app / lock-screen push notifications.
+ * Obtains the native FCM device token (and optional Expo push token) and registers it with
+ * POST /api/gantt/push/register so the SCOT server wakes this phone whenever a booking is created or updated.
+ */
+export const registerForBackgroundPushAsync = async ({
+  portalUrl = '',
+  apiKey = '',
+  staffName = 'Campus Staff',
+} = {}) => {
+  if (Platform.OS === 'web' || !NotificationsModule) {
+    return { ok: false, reason: 'web_or_unsupported' };
+  }
+
+  try {
+    await initNotificationChannels();
+    const perm = await requestAlertPermission();
+    if (perm !== 'granted') {
+      return { ok: false, reason: 'permission_denied' };
+    }
+
+    let fcmToken = '';
+    let expoPushToken = '';
+
+    // 1. Native Android FCM / iOS APNs device push token (direct Firebase Admin messaging)
+    try {
+      const deviceTokenObj = await NotificationsModule.getDevicePushTokenAsync();
+      if (deviceTokenObj?.data && typeof deviceTokenObj.data === 'string') {
+        fcmToken = deviceTokenObj.data.trim();
+      }
+    } catch (devErr) {
+      console.warn('[Push] Native device token unavailable:', devErr?.message || devErr);
+    }
+
+    // 2. Expo Push token fallback
+    try {
+      const expoTokenObj = await NotificationsModule.getExpoPushTokenAsync({
+        projectId: EAS_PROJECT_ID,
+      });
+      if (expoTokenObj?.data && typeof expoTokenObj.data === 'string') {
+        expoPushToken = expoTokenObj.data.trim();
+      }
+    } catch (expoErr) {
+      console.warn('[Push] Expo push token unavailable:', expoErr?.message || expoErr);
+    }
+
+    if (!fcmToken && !expoPushToken) {
+      return { ok: false, reason: 'token_unavailable' };
+    }
+
+    const base = String(portalUrl || '').trim().replace(/\/+$/, '');
+    if (!base) {
+      return { ok: false, fcmToken, expoPushToken, reason: 'missing_portal_url' };
+    }
+
+    const headers = {
+      'Content-Type': 'application/json',
+      'x-scot-app': 'scot-live-schedule',
+      ...(apiKey ? { 'x-api-key': String(apiKey).trim() } : {}),
+    };
+    const res = await fetch(`${base}/api/gantt/push/register`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        fcmToken,
+        expoPushToken,
+        platform: Platform.OS,
+        staffName: String(staffName || 'Campus Staff').trim().slice(0, 60),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      ok: Boolean(res.ok && data.ok),
+      fcmToken,
+      expoPushToken,
+      reason: res.ok ? 'registered' : data.error || `http_${res.status}`,
+    };
+  } catch (err) {
+    console.warn('[Push] Registration failed:', err?.message || err);
+    return { ok: false, reason: err?.message || 'registration_error' };
+  }
+};
+
+/**
+ * Listens for taps on background / closed-app notifications and navigates straight to the target booking date & tab.
+ */
+export const subscribeNotificationTap = (onTap) => {
+  if (Platform.OS === 'web' || !NotificationsModule || typeof onTap !== 'function') {
+    return () => {};
+  }
+
+  let active = true;
+  // Handle cold-start tap when the app was completely closed
+  if (typeof NotificationsModule.getLastNotificationResponseAsync === 'function') {
+    NotificationsModule.getLastNotificationResponseAsync()
+      .then((resp) => {
+        if (!active || !resp) return;
+        const data = resp?.notification?.request?.content?.data;
+        if (data && (data.date || data.tab)) {
+          onTap(data);
+        }
+      })
+      .catch(() => {});
+  }
+
+  const sub = NotificationsModule.addNotificationResponseReceivedListener?.((resp) => {
+    const data = resp?.notification?.request?.content?.data;
+    if (data && (data.date || data.tab)) {
+      onTap(data);
+    }
+  });
+
+  return () => {
+    active = false;
+    sub?.remove?.();
+  };
 };

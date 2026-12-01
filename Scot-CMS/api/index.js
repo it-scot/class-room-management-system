@@ -972,6 +972,201 @@ app.post('/api/gantt/room/ready', requireMobileAppOrApiKey, async (req, res) => 
   }
 });
 
+// ─── Native Background Push Notifications (Android FCM + Expo Push Fallback) ──
+// Wakes supporting staff phones immediately even when the app is closed or screen is locked.
+const PUSH_TOKENS_COLLECTION = 'staff_push_tokens';
+const ANDROID_ALERT_CHANNEL_ID = 'scot-alerts';
+
+const hashPushToken = (token) =>
+  crypto.createHash('sha256').update(String(token || '')).digest('hex').slice(0, 32);
+
+const stringifyPushData = (data = {}) => {
+  const out = {};
+  Object.entries(data || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null) {
+      out[String(k)] = String(v);
+    }
+  });
+  return out;
+};
+
+const sendStaffPushNotification = async ({ title, body, data = {}, urgent = false, targetToken = null }) => {
+  if (!hasFirebaseAdmin()) {
+    return { sent: 0, skipped: true, reason: 'firebase_admin_unavailable' };
+  }
+  try {
+    const db = getFirestore();
+    let tokenDocs = [];
+    if (targetToken) {
+      const snap = await db.collection(PUSH_TOKENS_COLLECTION).doc(hashPushToken(targetToken)).get();
+      if (snap.exists) {
+        tokenDocs = [{ id: snap.id, ...snap.data() }];
+      } else {
+        tokenDocs = [{ id: hashPushToken(targetToken), fcmToken: targetToken }];
+      }
+    } else {
+      const snap = await db.collection(PUSH_TOKENS_COLLECTION).where('active', '==', true).get();
+      tokenDocs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    }
+
+    const fcmTokens = [...new Set(tokenDocs.map((d) => d.fcmToken).filter(Boolean))];
+    const expoOnlyTokens = [
+      ...new Set(
+        tokenDocs
+          .filter((d) => !d.fcmToken && d.expoPushToken && String(d.expoPushToken).startsWith('ExponentPushToken['))
+          .map((d) => d.expoPushToken)
+      ),
+    ];
+
+    let totalSent = 0;
+    const staleDocIds = [];
+    const safeData = stringifyPushData({ ...data, urgent: urgent ? '1' : '0' });
+
+    // 1. Direct high-priority FCM push via Firebase Admin SDK (wakes closed apps & locked screens immediately)
+    if (fcmTokens.length > 0 && typeof admin.messaging === 'function') {
+      const messaging = admin.messaging();
+      for (let i = 0; i < fcmTokens.length; i += 500) {
+        const batch = fcmTokens.slice(i, i + 500);
+        const resp = await messaging.sendEachForMulticast({
+          tokens: batch,
+          notification: {
+            title: String(title || 'SCOT Live Schedule'),
+            body: String(body || ''),
+          },
+          data: safeData,
+          android: {
+            priority: 'high',
+            ttl: 3600 * 1000,
+            notification: {
+              channelId: ANDROID_ALERT_CHANNEL_ID,
+              sound: 'default',
+              priority: 'max',
+              visibility: 'public',
+              defaultVibrateTimings: true,
+              color: '#b91c1c',
+              ...(safeData.bookingId ? { tag: safeData.bookingId } : {}),
+            },
+          },
+          apns: {
+            headers: { 'apns-priority': '10' },
+            payload: {
+              aps: {
+                sound: 'default',
+                contentAvailable: true,
+              },
+            },
+          },
+        });
+        totalSent += resp.successCount || 0;
+        (resp.responses || []).forEach((r, idx) => {
+          if (!r.success) {
+            const code = r.error?.code || '';
+            if (
+              code === 'messaging/registration-token-not-registered' ||
+              code === 'messaging/invalid-registration-token'
+            ) {
+              staleDocIds.push(hashPushToken(batch[idx]));
+            }
+          }
+        });
+      }
+    }
+
+    // 2. Fallback: Expo Push API for any device without a direct native FCM token
+    if (expoOnlyTokens.length > 0 && typeof fetch === 'function') {
+      try {
+        const messages = expoOnlyTokens.map((to) => ({
+          to,
+          title: String(title || 'SCOT Live Schedule'),
+          body: String(body || ''),
+          data: safeData,
+          sound: 'default',
+          priority: 'high',
+          channelId: ANDROID_ALERT_CHANNEL_ID,
+        }));
+        const res = await fetch('https://exp.host/--/api/v2/push/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(messages),
+        });
+        if (res.ok) totalSent += messages.length;
+      } catch (expoErr) {
+        console.warn('[PUSH EXPO FALLBACK] Error:', expoErr.message);
+      }
+    }
+
+    // Prune expired / uninstalled device tokens
+    if (staleDocIds.length > 0) {
+      await Promise.allSettled(
+        staleDocIds.map((docId) => db.collection(PUSH_TOKENS_COLLECTION).doc(docId).delete())
+      );
+    }
+
+    if (totalSent > 0) {
+      console.log(`[PUSH SENT] "${title}" → ${totalSent} staff device(s)`);
+    }
+    return { sent: totalSent, targeted: fcmTokens.length + expoOnlyTokens.length };
+  } catch (err) {
+    console.error('[PUSH SEND] Error:', err.message);
+    return { sent: 0, error: err.message };
+  }
+};
+
+// Register Supporting Staff Device Push Token (FCM / Expo) for Closed-App & Lock-Screen Alerts
+app.post('/api/gantt/push/register', requireMobileAppOrApiKey, async (req, res) => {
+  try {
+    const payload = req.body || {};
+    const fcmToken = typeof payload.fcmToken === 'string' ? payload.fcmToken.trim() : '';
+    const expoPushToken = typeof payload.expoPushToken === 'string' ? payload.expoPushToken.trim() : '';
+    if (!fcmToken && !expoPushToken) {
+      return res.status(400).json({ ok: false, error: 'Missing fcmToken or expoPushToken' });
+    }
+
+    const platform = String(payload.platform || 'android').slice(0, 20);
+    const staffName = String(payload.staffName || 'Campus Staff').trim().slice(0, 60);
+    const updatedAt = new Date().toISOString();
+    const docId = hashPushToken(fcmToken || expoPushToken);
+
+    if (hasFirebaseAdmin()) {
+      const db = getFirestore();
+      await db.collection(PUSH_TOKENS_COLLECTION).doc(docId).set(
+        {
+          ...(fcmToken ? { fcmToken } : {}),
+          ...(expoPushToken ? { expoPushToken } : {}),
+          platform,
+          staffName,
+          active: true,
+          updatedAt,
+        },
+        { merge: true }
+      );
+    }
+
+    res.json({ ok: true, id: docId, registered: true, updatedAt });
+  } catch (error) {
+    console.error('[PUSH REGISTER] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to register push token' });
+  }
+});
+
+// Trigger a test background push notification to verify closed-app & lock-screen delivery
+app.post('/api/gantt/push/test', requireMobileAppOrApiKey, async (req, res) => {
+  try {
+    const { fcmToken, staffName } = req.body || {};
+    const result = await sendStaffPushNotification({
+      title: '🔔 SCOT Background Alert Test',
+      body: `Push notifications are working on ${staffName || 'your device'} — even when the app is closed!`,
+      data: { type: 'test', tab: 'rooms' },
+      urgent: true,
+      targetToken: typeof fcmToken === 'string' && fcmToken.trim() ? fcmToken.trim() : null,
+    });
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    console.error('[PUSH TEST] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to send test push notification' });
+  }
+});
+
 // Mark Individual Booking as Read → Persist in Firestore ONLY (no Seen email sent; emails are sent only on Room Ready / Equipment Issued / Overdue)
 app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) => {
   try {
@@ -1169,6 +1364,17 @@ const sendOverdueWarningIfNeeded = async (booking, bookingType = 'room') => {
       html: warningHtml,
     });
     console.log('[OVERDUE WARNING EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '), label);
+    await sendStaffPushNotification({
+      title: isEq ? `⚠️ OVERDUE Equipment: ${label}` : `⚠️ OVERDUE Room Key: ${label}`,
+      body: `Started at ${stored.startTime || ''} (${stored.date || ''}) — action needed immediately!`,
+      data: {
+        type: type,
+        bookingId: stored.id,
+        date: stored.date || '',
+        tab: isEq ? 'equipment' : 'rooms',
+      },
+      urgent: true,
+    }).catch(() => {});
     return { sent: true, notified: EQUIPMENT_ISSUED_NOTIFY_EMAILS, warnedAt };
   } catch (mailErr) {
     console.error('[OVERDUE WARNING EMAIL] Error:', mailErr.message);
@@ -1495,6 +1701,19 @@ app.post('/api/bookings/new', async (req, res) => {
       console.error('[EMAIL FAILED] But booking was saved to sheets:', emailErr.message);
     }
 
+    // 3. Wake all supporting staff phones via high-priority FCM background push (works when app is closed / screen locked)
+    await sendStaffPushNotification({
+      title: `🏛️ New Classroom Booking: ${booking.room}`,
+      body: `${booking.building || 'Campus'} · ${booking.date} (${booking.startTime}–${booking.endTime})${booking.department ? ` · ${booking.department}` : ''}`,
+      data: {
+        type: 'room',
+        bookingId: booking.id,
+        date: booking.date,
+        tab: 'rooms',
+      },
+      urgent: true,
+    }).catch(() => {});
+
     invalidateScheduleCache();
     res.json({ ok: true, message: 'Booking processed successfully' });
   } catch (error) {
@@ -1571,6 +1790,19 @@ app.post('/api/bookings/status', async (req, res) => {
     results.forEach((r, i) => {
       if (r.status === 'rejected') console.error(`[ERROR] Task ${i === 0 ? 'email' : 'sheets'}:`, r.reason?.message || r.reason);
     });
+
+    // Wake supporting staff phones on room booking cancellation / status change
+    await sendStaffPushNotification({
+      title: `🏛️ Classroom Booking ${booking.status}: ${booking.room || 'Room'}`,
+      body: `${booking.date || ''}${booking.startTime ? ` (${booking.startTime}–${booking.endTime || ''})` : ''}${booking.adminReason ? ` · ${booking.adminReason}` : ''}`,
+      data: {
+        type: 'room',
+        bookingId: booking.id,
+        date: booking.date || '',
+        tab: 'rooms',
+      },
+      urgent: booking.status === 'Cancelled' || booking.status === 'Rejected',
+    }).catch(() => {});
 
     invalidateScheduleCache();
     res.json({ ok: true });
@@ -1747,6 +1979,20 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
       console.error('[EQUIPMENT EMAIL] Error:', emailErr.message);
     }
 
+    // 3. Wake all supporting staff phones via high-priority FCM background push (works when app is closed / screen locked)
+    const eqPushItems = booking.items.map((i) => `${i.name} (x${i.quantity || 1})`).join(', ');
+    await sendStaffPushNotification({
+      title: `🔧 New Equipment Request: ${eqPushItems}`,
+      body: `${booking.location || 'SCOT Campus'} · ${booking.date} (${booking.startTime}–${booking.endTime})`,
+      data: {
+        type: 'equipment',
+        bookingId: booking.id,
+        date: booking.date,
+        tab: 'equipment',
+      },
+      urgent: true,
+    }).catch(() => {});
+
     invalidateScheduleCache();
     res.json({ ok: true, message: 'Equipment booking processed successfully' });
   } catch (error) {
@@ -1812,6 +2058,18 @@ app.post('/api/equipment-bookings/status', async (req, res) => {
         });
       })(),
     ]);
+
+    await sendStaffPushNotification({
+      title: `🔧 Equipment ${booking.status}: ${itemsText}`,
+      body: `${booking.location || 'SCOT Campus'} · ${booking.date || ''}${booking.startTime ? ` (${booking.startTime}–${booking.endTime || ''})` : ''}`,
+      data: {
+        type: 'equipment',
+        bookingId: booking.id,
+        date: booking.date || '',
+        tab: 'equipment',
+      },
+      urgent: booking.status === 'Cancelled' || booking.status === 'Rejected',
+    }).catch(() => {});
 
     invalidateScheduleCache();
     res.json({ ok: true });
