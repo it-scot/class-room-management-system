@@ -403,5 +403,53 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(sendMailMock.mock.calls[0][0].subject).toContain('URGENT WARNING');
       expect(sendMailMock.mock.calls[0][0].html).toContain('Classroom Key');
     });
+
+    it('mobile app email endpoints work automatically with x-scot-app header (no manual API key needed)', async () => {
+      sendMailMock.mockClear();
+      const readyRes = await request(app)
+        .post('/api/gantt/room/ready')
+        .set('x-scot-app', 'scot-live-schedule')
+        .send({
+          id: 'room_ready_keyless_1',
+          room: 'Board Room',
+          building: 'Building 1 (Main)',
+          date: '2026-12-01',
+          startTime: '09:00',
+          endTime: '11:00',
+          staffName: 'Kamal',
+        });
+      expect(readyRes.status).toBe(200);
+      expect(readyRes.body.ok).toBe(true);
+      expect(readyRes.body.emailSent).toBe(true);
+
+      const issueRes = await request(app)
+        .post('/api/gantt/equipment/issue')
+        .set('x-scot-app', 'scot-live-schedule')
+        .send({
+          id: 'eq_issue_keyless_1',
+          items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
+          date: '2026-12-01',
+          startTime: '09:00',
+          endTime: '11:00',
+        });
+      expect(issueRes.status).toBe(200);
+      expect(issueRes.body.ok).toBe(true);
+      expect(issueRes.body.emailSent).toBe(true);
+
+      const ackRes = await request(app)
+        .post('/api/gantt/acknowledge')
+        .set('x-scot-app', 'scot-live-schedule')
+        .send({
+          bookingId: 'ack_keyless_1',
+          bookingType: 'room',
+          title: 'Board Room',
+          date: '2026-12-01',
+          startTime: '09:00',
+          endTime: '11:00',
+        });
+      expect(ackRes.status).toBe(200);
+      expect(ackRes.body.ok).toBe(true);
+      expect(sendMailMock).toHaveBeenCalledTimes(3);
+    });
   });
 });

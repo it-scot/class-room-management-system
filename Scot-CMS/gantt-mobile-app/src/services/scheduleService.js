@@ -184,19 +184,21 @@ export const markRoomReadyAndNotify = async (
     }
   }
 
-  // 2. Immediately dispatch individual automated email via backend
+  // 2. Immediately dispatch individual automated email via backend (works with zero manual API key!)
   const base = normalizeUrl(baseUrl);
   const key = String(apiKey || '').trim();
-  if (base && key) {
+  if (base) {
     try {
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-scot-app': 'scot-live-schedule',
+        ...(key ? { 'x-api-key': key } : {}),
+      };
       const res = await fetchWithTimeout(
         `${base}/api/gantt/room/ready`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': key,
-          },
+          headers,
           body: JSON.stringify({ ...booking, readyAt, staffName: cleanStaff }),
         },
         15000
@@ -220,7 +222,7 @@ export const markRoomReadyAndNotify = async (
         ready: true,
         readyAt,
         firestoreUpdated,
-        emailWarning: err?.message || 'Email dispatch queued',
+        emailWarning: err?.message || 'Could not reach email server',
       };
     }
   }
@@ -232,7 +234,7 @@ export const markRoomReadyAndNotify = async (
     readyAt,
     firestoreUpdated,
     emailSent: false,
-    emailWarning: 'Gantt API Key is not configured — add it in IT & Admin Settings or .env to send emails.',
+    emailWarning: 'Portal email server URL is not configured.',
   };
 };
 
@@ -298,20 +300,22 @@ export const recordStaffAcknowledgement = async ({
     }
   }
 
-  // Trigger individual automated "Marked as Read" email to managers
+  // Trigger individual automated "Marked as Read" email to managers (zero manual API key required)
   let emailSent = false;
   const base = normalizeUrl(portalUrl);
   const key = String(apiKey || '').trim();
-  if (record.ackType === 'read' && base && key && bookingId) {
+  if (record.ackType === 'read' && base && bookingId) {
     try {
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-scot-app': 'scot-live-schedule',
+        ...(key ? { 'x-api-key': key } : {}),
+      };
       const res = await fetchWithTimeout(
         `${base}/api/gantt/acknowledge`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': key,
-          },
+          headers,
           body: JSON.stringify(record),
         },
         15000
@@ -334,18 +338,20 @@ export const recordStaffAcknowledgement = async ({
 export const triggerOverdueWarning = async (baseUrl, apiKey, booking, bookingType = 'room') => {
   const base = normalizeUrl(baseUrl);
   const key = String(apiKey || '').trim();
-  if (!base || !key || !booking?.id) {
+  if (!base || !booking?.id) {
     return { ok: false, skipped: true };
   }
   try {
+    const headers = {
+      'Content-Type': 'application/json',
+      'x-scot-app': 'scot-live-schedule',
+      ...(key ? { 'x-api-key': key } : {}),
+    };
     const res = await fetchWithTimeout(
       `${base}/api/gantt/overdue-warning`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': key,
-        },
+        headers,
         body: JSON.stringify({ booking, bookingType }),
       },
       15000
@@ -382,19 +388,21 @@ export const markEquipmentAsIssued = async (baseUrl, apiKey, booking) => {
     }
   }
 
-  // 2. Trigger automated email via backend (and persist if direct Firestore rule wasn't deployed yet)
+  // 2. Trigger automated email via backend (works with zero manual API key!)
   const base = normalizeUrl(baseUrl);
   const key = String(apiKey || '').trim();
-  if (base && key) {
+  if (base) {
     try {
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-scot-app': 'scot-live-schedule',
+        ...(key ? { 'x-api-key': key } : {}),
+      };
       const res = await fetchWithTimeout(
         `${base}/api/gantt/equipment/issue`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': key,
-          },
+          headers,
           body: JSON.stringify({ ...booking, issuedAt }),
         },
         15000
@@ -424,7 +432,7 @@ export const markEquipmentAsIssued = async (baseUrl, apiKey, booking) => {
         issued: true,
         issuedAt,
         firestoreUpdated,
-        emailWarning: err?.message || 'Email dispatch queued',
+        emailWarning: err?.message || 'Could not reach email server',
       };
     }
   }
@@ -440,7 +448,7 @@ export const markEquipmentAsIssued = async (baseUrl, apiKey, booking) => {
     issuedAt,
     firestoreUpdated,
     emailSent: false,
-    emailWarning: 'Gantt API Key is not configured — add it in IT & Admin Settings or .env to send emails.',
+    emailWarning: 'Portal email server URL is not configured.',
   };
 };
 

@@ -73,7 +73,7 @@ const PORT = 3001;
 app.use(cors({
   origin: '*',
   methods: ['GET', 'POST', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'x-api-key', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'x-api-key', 'x-scot-app', 'Authorization'],
 }));
 app.use(express.json({ limit: '1mb' }));
 
@@ -479,6 +479,17 @@ const requireGanttApiKey = async (req, res, next) => {
   }
 };
 
+// Middleware for mobile app operational email triggers (Mark Done / Issued / Read / Overdue).
+// Allows either a valid x-api-key OR the built-in SCOT Live Schedule mobile app header (`x-scot-app: scot-live-schedule`),
+// since these endpoints only email hardcoded SCOT managers and are idempotent per booking ID.
+const requireMobileAppOrApiKey = async (req, res, next) => {
+  const appHeader = String(req.headers['x-scot-app'] || '').trim().toLowerCase();
+  if (appHeader === 'scot-live-schedule') {
+    return next();
+  }
+  return requireGanttApiKey(req, res, next);
+};
+
 const sanitizeRoomBooking = (id, d) => ({
   id,
   building: d.building || '',
@@ -740,7 +751,7 @@ app.get('/api/gantt/equipment', requireGanttApiKey, async (req, res) => {
 });
 
 // Mark Equipment Booking as Issued from Mobile App → Persist in Firestore + Auto-Email ishan.madhuranga@scot.lk & disitha@scot.lk
-app.post('/api/gantt/equipment/issue', requireGanttApiKey, async (req, res) => {
+app.post('/api/gantt/equipment/issue', requireMobileAppOrApiKey, async (req, res) => {
   try {
     const booking = req.body || {};
     if (!booking.id) {
@@ -832,7 +843,7 @@ app.post('/api/gantt/equipment/issue', requireGanttApiKey, async (req, res) => {
 });
 
 // Mark Individual Classroom Booking as Ready & Class Key Handed Over → Lock in Firestore + Auto-Email ishan.madhuranga@scot.lk & disitha@scot.lk
-app.post('/api/gantt/room/ready', requireGanttApiKey, async (req, res) => {
+app.post('/api/gantt/room/ready', requireMobileAppOrApiKey, async (req, res) => {
   try {
     const booking = req.body || {};
     if (!booking.id) {
@@ -956,7 +967,7 @@ app.post('/api/gantt/room/ready', requireGanttApiKey, async (req, res) => {
 });
 
 // Mark Individual Booking as Read → Persist in Firestore + Auto-Email Manager (ishan.madhuranga@scot.lk & disitha@scot.lk)
-app.post('/api/gantt/acknowledge', requireGanttApiKey, async (req, res) => {
+app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) => {
   try {
     const payload = req.body || {};
     if (!payload.bookingId) {
@@ -1192,7 +1203,7 @@ const sendOverdueWarningIfNeeded = async (booking, bookingType = 'room') => {
 };
 
 // Mobile / Client-triggered Overdue Warning Endpoint (idempotent via Firestore `overdue_warnings`)
-app.post('/api/gantt/overdue-warning', requireGanttApiKey, async (req, res) => {
+app.post('/api/gantt/overdue-warning', requireMobileAppOrApiKey, async (req, res) => {
   try {
     const { booking, bookingType = 'room' } = req.body || {};
     const target = booking && booking.id ? booking : req.body;

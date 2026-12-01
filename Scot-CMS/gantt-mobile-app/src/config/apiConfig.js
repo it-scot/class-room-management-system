@@ -3,7 +3,7 @@
 // No login or signup screen — connects directly using the read-only Gantt API key.
 
 export const DEFAULT_PORTAL_URL =
-  process.env.EXPO_PUBLIC_PORTAL_API_URL || 'http://localhost:3001';
+  process.env.EXPO_PUBLIC_PORTAL_API_URL || 'https://class-room-management-system.vercel.app';
 
 export const DEFAULT_GANTT_API_KEY =
   process.env.EXPO_PUBLIC_GANTT_API_KEY || '';
