@@ -28,6 +28,7 @@
     },
     "android": {
       "package": "lk.scot.liveschedule",
+      "versionCode": 1,
       "icon": "./assets/icon.png",
       "permissions": [
         "POST_NOTIFICATIONS",
