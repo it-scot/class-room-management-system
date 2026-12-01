@@ -17,6 +17,7 @@ import {
   formatTime12h,
   shortenBuilding,
 } from '../theme/colors';
+import AutoReadTracker from '../components/AutoReadTracker';
 
 const START_HOUR = 8;
 const END_HOUR = 18;
@@ -43,9 +44,22 @@ const formatHourHeader = (h) => {
   return `${h12} ${suffix}`;
 };
 
-const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelectBooking }) => {
+const GanttScreen = ({
+  buildings,
+  bookings,
+  selectedDate,
+  isToday,
+  now,
+  acknowledgedMap = {},
+  readyIds = [],
+  scrollTick = 0,
+  scrollViewport = null,
+  onAutoRead,
+  onSelectBooking,
+}) => {
   const [buildingFilter, setBuildingFilter] = useState('All');
   const [bookedOnly, setBookedOnly] = useState(true);
+  const [hScrollTick, setHScrollTick] = useState(0);
   const timelineScrollRef = useRef(null);
 
   const dayBookings = useMemo(
@@ -188,6 +202,9 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
               ref={timelineScrollRef}
               horizontal
               showsHorizontalScrollIndicator={false}
+              scrollEventThrottle={180}
+              onScrollEndDrag={() => setHScrollTick((t) => t + 1)}
+              onMomentumScrollEnd={() => setHScrollTick((t) => t + 1)}
             >
               <View style={{ width: TIMELINE_WIDTH }}>
                 {/* Hour Header Row */}
@@ -224,12 +241,17 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
 
                       const left = (startHr - START_HOUR) * HOUR_WIDTH + 3;
                       const width = Math.max((endHr - startHr) * HOUR_WIDTH - 6, 62);
+                      const isReady = readyIds.includes(b.id);
+                      const isSeen = Boolean(acknowledgedMap[b.id]) || isReady;
 
                       return (
-                        <TouchableOpacity
+                        <AutoReadTracker
                           key={b.id}
-                          activeOpacity={0.85}
-                          onPress={() => onSelectBooking(b)}
+                          itemId={`gantt-${b.id}`}
+                          enabled={!isSeen}
+                          scrollTick={scrollTick + hScrollTick}
+                          viewport={scrollViewport}
+                          onAutoRead={() => onAutoRead?.(b, 'room')}
                           style={[
                             styles.bar,
                             {
@@ -240,18 +262,28 @@ const GanttScreen = ({ buildings, bookings, selectedDate, isToday, now, onSelect
                             },
                           ]}
                         >
-                          <View style={styles.barTop}>
-                            <Text numberOfLines={1} style={styles.barTime}>
-                              {formatTime12h(b.startTime)}
+                          <TouchableOpacity
+                            activeOpacity={0.85}
+                            onPress={() => onSelectBooking(b)}
+                            style={{ flex: 1, justifyContent: 'center' }}
+                          >
+                            <View style={styles.barTop}>
+                              <Text numberOfLines={1} style={styles.barTime}>
+                                {formatTime12h(b.startTime)}
+                              </Text>
+                              {isReady ? (
+                                <Ionicons name="checkmark-circle" size={13} color="#6ee7b7" />
+                              ) : isSeen ? (
+                                <Ionicons name="checkmark-done" size={13} color="#a7f3d0" />
+                              ) : !!b.specialRequirement ? (
+                                <Ionicons name="alert-circle" size={13} color="#fde68a" />
+                              ) : null}
+                            </View>
+                            <Text numberOfLines={1} style={styles.barSub}>
+                              {b.department || b.reason || 'Booked'}
                             </Text>
-                            {!!b.specialRequirement && (
-                              <Ionicons name="alert-circle" size={13} color="#fde68a" />
-                            )}
-                          </View>
-                          <Text numberOfLines={1} style={styles.barSub}>
-                            {b.department || b.reason || 'Booked'}
-                          </Text>
-                        </TouchableOpacity>
+                          </TouchableOpacity>
+                        </AutoReadTracker>
                       );
                     })}
                   </View>

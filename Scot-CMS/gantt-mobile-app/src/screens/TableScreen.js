@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
 import { COLORS, formatTimeRange12h, shortenBuilding } from '../theme/colors';
 import HandoverKeyTag from '../components/HandoverKeyTag';
+import AutoReadTracker from '../components/AutoReadTracker';
 
 const formatAckTime = (isoStr) => {
   if (!isoStr) return '';
@@ -40,8 +41,11 @@ const TableScreen = ({
   readyIds,
   readyingIds = {},
   acknowledgedMap = {},
+  scrollTick = 0,
+  scrollViewport = null,
   onMarkReady,
   onMarkRead,
+  onAutoRead,
   onSelectBooking,
 }) => {
   const [search, setSearch] = useState('');
@@ -213,10 +217,17 @@ const TableScreen = ({
             const bShort = shortenBuilding(b.building);
 
             return (
-              <View
+              <AutoReadTracker
                 key={b.id}
-                style={[styles.listRow, idx > 0 && styles.listRowBorder]}
+                itemId={b.id}
+                enabled={!isSeen}
+                scrollTick={scrollTick}
+                viewport={scrollViewport}
+                onAutoRead={() => onAutoRead?.(b, 'room')}
               >
+                <View
+                  style={[styles.listRow, idx > 0 && styles.listRowBorder]}
+                >
                 <View style={[styles.statusStrip, { backgroundColor: st.accent }]} />
                 <TouchableOpacity
                   activeOpacity={0.8}
@@ -283,7 +294,8 @@ const TableScreen = ({
                     )}
                   </TouchableOpacity>
                 </View>
-              </View>
+                </View>
+              </AutoReadTracker>
             );
           })}
         </View>
@@ -300,16 +312,23 @@ const TableScreen = ({
             const seenTime = formatAckTime(ack?.acknowledgedAt);
 
             return (
-              <View
+              <AutoReadTracker
                 key={b.id}
-                style={[
-                  styles.card,
-                  st.key === 'live' && styles.cardLive,
-                  st.key === 'soon' && styles.cardSoon,
-                  isReady && styles.cardReady,
-                  isDone && !isReady && styles.cardDone,
-                ]}
+                itemId={b.id}
+                enabled={!isSeen}
+                scrollTick={scrollTick}
+                viewport={scrollViewport}
+                onAutoRead={() => onAutoRead?.(b, 'room')}
               >
+                <View
+                  style={[
+                    styles.card,
+                    st.key === 'live' && styles.cardLive,
+                    st.key === 'soon' && styles.cardSoon,
+                    isReady && styles.cardReady,
+                    isDone && !isReady && styles.cardDone,
+                  ]}
+                >
                 {/* Tappable Card Body -> Opens Room Details */}
                 <TouchableOpacity
                   activeOpacity={0.85}
@@ -429,7 +448,8 @@ const TableScreen = ({
                     </Text>
                   </TouchableOpacity>
                 </View>
-              </View>
+                </View>
+              </AutoReadTracker>
             );
           })}
         </View>

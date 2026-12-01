@@ -976,6 +976,7 @@ app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) =>
 
     const bookingType = payload.bookingType === 'equipment' ? 'equipment' : 'room';
     const ackType = 'read';
+    const readSource = payload.readSource === 'scroll' ? 'scroll' : 'manual';
     const acknowledgedAt = payload.acknowledgedAt || new Date().toISOString();
     const staffName = String(payload.staffName || 'Campus Staff').trim().slice(0, 60);
     const title = String(payload.title || (bookingType === 'equipment' ? 'Equipment' : 'Classroom')).slice(0, 140);
@@ -994,6 +995,7 @@ app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) =>
             ok: true,
             bookingId: payload.bookingId,
             alreadyNotified: true,
+            emailSent: false,
             notified: [],
           });
         }
@@ -1002,6 +1004,7 @@ app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) =>
             bookingId: String(payload.bookingId),
             bookingType,
             ackType,
+            readSource,
             title,
             date: String(payload.date || ''),
             startTime: String(payload.startTime || ''),
@@ -1025,20 +1028,31 @@ app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) =>
           ? `${minutesBeforeStart} min before start (On Time ✓)`
           : `${Math.abs(minutesBeforeStart)} min after start`
         : 'Confirmed';
+    const readMethodLabel =
+      readSource === 'scroll'
+        ? 'Auto-Read on Scroll (viewed on screen)'
+        : 'Manual Mark as Read';
+    const pendingWorkLabel =
+      bookingType === 'equipment'
+        ? 'Seen · Equipment Issue Still Pending'
+        : 'Seen · Room Ready / Key Handover Still Pending';
 
     const readHtml = base(
       `
-      <h2 style="color:#e2e8f0;margin-top:0">👀 Booking Marked as Read by Supporting Staff</h2>
+      <h2 style="color:#e2e8f0;margin-top:0">👀 Booking Seen by Supporting Staff</h2>
       <p style="color:#94a3b8;font-size:14px;margin-bottom:24px">
-        Supporting staff have seen and acknowledged this scheduled ${bookingType === 'equipment' ? 'equipment request' : 'classroom booking'} in the SCOT Live Schedule app.
+        Supporting staff have viewed this scheduled ${bookingType === 'equipment' ? 'equipment request' : 'classroom booking'} in the SCOT Live Schedule app.
+        <br/><strong style="color:#fbbf24">Note:</strong> Work is not marked complete until staff tap <em>${bookingType === 'equipment' ? 'Mark as Issued' : 'Mark Ready'}</em>.
       </p>
       <div class="grid">
         <div class="field"><div class="lbl">${bookingType === 'equipment' ? 'Equipment' : 'Classroom'}</div><div class="val">${escapeHtml(title)}</div></div>
-        <div class="field"><div class="lbl">Acknowledged By</div><div class="val" style="color:#34d399">${escapeHtml(staffName)}</div></div>
+        <div class="field"><div class="lbl">Viewed By</div><div class="val" style="color:#34d399">${escapeHtml(staffName)}</div></div>
         <div class="field"><div class="lbl">Date</div><div class="val">${escapeHtml(payload.date || '—')}</div></div>
         <div class="field"><div class="lbl">Session Time</div><div class="val">${escapeHtml(payload.startTime || '')} – ${escapeHtml(payload.endTime || '')}</div></div>
-        <div class="field"><div class="lbl">Read At</div><div class="val">${escapeHtml(timeFormatted)}</div></div>
+        <div class="field"><div class="lbl">Seen At</div><div class="val">${escapeHtml(timeFormatted)}</div></div>
         <div class="field"><div class="lbl">Response Timing</div><div class="val">${escapeHtml(timingLine)}</div></div>
+        <div class="field"><div class="lbl">Detection Method</div><div class="val">${escapeHtml(readMethodLabel)}</div></div>
+        <div class="field"><div class="lbl">Work Status</div><div class="val" style="color:#fbbf24">${escapeHtml(pendingWorkLabel)}</div></div>
       </div>
       <hr class="divider"/>
       <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(payload.bookingId)}</div></div>
@@ -1046,6 +1060,8 @@ app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) =>
       'Staff Read Confirmation'
     );
 
+    let emailSent = false;
+    let emailWarning = '';
     try {
       const transporter = getTransporter();
       await transporter.sendMail({
@@ -1054,19 +1070,24 @@ app.post('/api/gantt/acknowledge', requireMobileAppOrApiKey, async (req, res) =>
         subject: `[${APP_TAG}] 👀 Marked as Read: ${title} (${payload.date || ''} ${payload.startTime || ''})`,
         html: readHtml,
       });
+      emailSent = true;
       console.log('[MARKED AS READ EMAIL SENT] →', EQUIPMENT_ISSUED_NOTIFY_EMAILS.join(', '));
       if (ackRef) {
         await ackRef.set({ readEmailSent: true }, { merge: true }).catch(() => {});
       }
     } catch (mailErr) {
+      emailWarning = mailErr.message || 'SMTP email delivery failed';
       console.error('[MARKED AS READ EMAIL] Error:', mailErr.message);
     }
 
     res.json({
       ok: true,
       bookingId: payload.bookingId,
+      readSource,
       acknowledgedAt,
-      notified: EQUIPMENT_ISSUED_NOTIFY_EMAILS,
+      emailSent,
+      ...(emailWarning ? { emailWarning } : {}),
+      notified: emailSent ? EQUIPMENT_ISSUED_NOTIFY_EMAILS : [],
     });
   } catch (error) {
     console.error('[ACK READ] Unexpected error:', error);
@@ -1082,6 +1103,7 @@ const sendOverdueWarningIfNeeded = async (booking, bookingType = 'room') => {
   const warnedAt = new Date().toISOString();
   let warnRef = null;
   let stored = booking;
+  let readInfo = null;
 
   if (hasFirebaseAdmin()) {
     try {
@@ -1106,14 +1128,20 @@ const sendOverdueWarningIfNeeded = async (booking, bookingType = 'room') => {
         }
       }
 
-      // Already completed or marked read -> no warning needed!
+      if (readSnap.exists) {
+        readInfo = readSnap.data() || null;
+      }
+
+      // Already completed (Room Ready / Equipment Issued) -> no warning needed!
+      // Note: Merely scrolling/reading does NOT suppress the overdue work warning,
+      // so management clearly knows whether staff saw it without doing the work.
       if (type === 'room') {
-        if ((readySnap && readySnap.exists && readySnap.data()?.ready) || readSnap.exists) {
-          return { sent: false, reason: 'already_acknowledged' };
+        if (readySnap && readySnap.exists && readySnap.data()?.ready) {
+          return { sent: false, reason: 'already_completed' };
         }
       } else {
-        if (stored.issued || readSnap.exists) {
-          return { sent: false, reason: 'already_acknowledged' };
+        if (stored.issued) {
+          return { sent: false, reason: 'already_completed' };
         }
       }
 
@@ -1124,6 +1152,7 @@ const sendOverdueWarningIfNeeded = async (booking, bookingType = 'room') => {
           bookingType: type,
           date: stored.date || '',
           startTime: stored.startTime || '',
+          wasRead: Boolean(readInfo),
           warningSent: true,
           warnedAt,
         },
@@ -1135,6 +1164,12 @@ const sendOverdueWarningIfNeeded = async (booking, bookingType = 'room') => {
   }
 
   const timeFormatted = new Date(warnedAt).toLocaleString('en-LK', { timeZone: 'Asia/Colombo' });
+  const readTimeFormatted = readInfo?.acknowledgedAt
+    ? new Date(readInfo.acknowledgedAt).toLocaleString('en-LK', { timeZone: 'Asia/Colombo' })
+    : '';
+  const readStatusSummary = readInfo
+    ? `Seen at ${readTimeFormatted || 'earlier'} by ${readInfo.staffName || 'Campus Staff'} — Work NOT Done`
+    : 'Not Read & Work NOT Done';
   const isEq = type === 'equipment';
   const label = isEq
     ? (Array.isArray(stored.items) && stored.items.length > 0
@@ -1158,8 +1193,12 @@ const sendOverdueWarningIfNeeded = async (booking, bookingType = 'room') => {
       <p style="color:#fee2e2;font-size:13.5px;margin:0;line-height:1.5">
         ${
           isEq
-            ? `The scheduled session started at <strong>${escapeHtml(stored.startTime || '')}</strong>, and supporting staff have <strong>NOT</strong> yet marked this equipment request as Read or Issued in the SCOT Live Schedule app. Please follow up immediately.`
-            : `The class in <strong>${escapeHtml(label)}</strong> started at <strong>${escapeHtml(stored.startTime || '')}</strong>, and management has <strong>NOT</strong> received a Mark as Read or Class Key Handover confirmation from supporting staff. Please check immediately that the classroom is unlocked and the key is handed over.`
+            ? readInfo
+              ? `The scheduled session started at <strong>${escapeHtml(stored.startTime || '')}</strong>. Supporting staff <strong>already saw this request</strong> (${escapeHtml(readTimeFormatted || 'earlier')}), but have <strong>NOT yet marked the equipment as Issued</strong>. Please follow up immediately.`
+              : `The scheduled session started at <strong>${escapeHtml(stored.startTime || '')}</strong>, and supporting staff have <strong>NOT</strong> yet viewed or marked this equipment request as Issued in the SCOT Live Schedule app. Please follow up immediately.`
+            : readInfo
+              ? `The class in <strong>${escapeHtml(label)}</strong> started at <strong>${escapeHtml(stored.startTime || '')}</strong>. Supporting staff <strong>already saw this booking</strong> (${escapeHtml(readTimeFormatted || 'earlier')}), but have <strong>NOT yet confirmed Room Ready / Class Key Handover</strong>. Please check immediately.`
+              : `The class in <strong>${escapeHtml(label)}</strong> started at <strong>${escapeHtml(stored.startTime || '')}</strong>, and management has <strong>NOT</strong> received a Read or Class Key Handover confirmation from supporting staff. Please check immediately that the classroom is unlocked and the key is handed over.`
         }
       </p>
     </div>
@@ -1169,7 +1208,7 @@ const sendOverdueWarningIfNeeded = async (booking, bookingType = 'room') => {
       <div class="field"><div class="lbl">Date</div><div class="val">${escapeHtml(stored.date || '—')}</div></div>
       <div class="field"><div class="lbl">Scheduled Time</div><div class="val" style="color:#fca5a5">${escapeHtml(stored.startTime || '')} – ${escapeHtml(stored.endTime || '')}</div></div>
       <div class="field"><div class="lbl">Department</div><div class="val">${escapeHtml(stored.department || '—')}</div></div>
-      <div class="field"><div class="lbl">Status</div><div class="val"><span class="badge Rejected">${isEq ? 'Not Issued Yet' : 'Key & Room Pending'}</span></div></div>
+      <div class="field"><div class="lbl">Read vs Work Status</div><div class="val"><span class="badge Rejected">${escapeHtml(readStatusSummary)}</span></div></div>
     </div>
     <hr class="divider"/>
     <div class="field"><div class="lbl">Book For</div><div class="val">${escapeHtml(bookForStr)}</div></div>

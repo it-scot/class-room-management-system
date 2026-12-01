@@ -54,6 +54,7 @@ import GanttScreen from './src/screens/GanttScreen';
 import TableScreen from './src/screens/TableScreen';
 import EquipmentScreen from './src/screens/EquipmentScreen';
 import HandoverKeyTag from './src/components/HandoverKeyTag';
+import AutoReadTracker from './src/components/AutoReadTracker';
 import {
   BookingDetailModal,
   DownloadsModal,
@@ -214,9 +215,44 @@ function ScotMobileApp() {
   const alertsEnabledRef = useRef(alertsEnabled);
   const staffNameRef = useRef(staffName);
   const readyRoomsRef = useRef(readyRoomsByDate);
+  const acknowledgedMapRef = useRef(acknowledgedMap);
+  const autoReadSentRef = useRef(new Set());
+  const mainScrollRef = useRef(null);
+  const lastScrollTickAtRef = useRef(0);
   const pendingReadyOpsRef = useRef(new Map()); // id -> { date, ready, ts }
   const syncControllerRef = useRef(null);
   const toastTimerRef = useRef(null);
+
+  const [scrollTick, setScrollTick] = useState(0);
+  const [scrollViewport, setScrollViewport] = useState(null);
+
+  useEffect(() => {
+    acknowledgedMapRef.current = acknowledgedMap;
+  }, [acknowledgedMap]);
+
+  const measureScrollViewport = () => {
+    if (Platform.OS === 'web') return;
+    const node = mainScrollRef.current;
+    if (node && typeof node.measureInWindow === 'function') {
+      node.measureInWindow((_x, y, _w, height) => {
+        if (height > 0) {
+          setScrollViewport({ top: y, bottom: y + height });
+        }
+      });
+    }
+  };
+
+  const bumpScrollTick = (force = false) => {
+    if (Platform.OS === 'web') return;
+    const nowTs = Date.now();
+    if (!force && nowTs - lastScrollTickAtRef.current < 180) return;
+    lastScrollTickAtRef.current = nowTs;
+    setScrollTick((t) => t + 1);
+  };
+
+  useEffect(() => {
+    bumpScrollTick(true);
+  }, [activeTab, selectedDate]);
 
   useEffect(() => {
     readyRoomsRef.current = readyRoomsByDate;
@@ -387,9 +423,25 @@ function ScotMobileApp() {
   };
 
   // Mark any Room or Equipment booking as Read (strictly one-way: preserves original read timestamp for KPI turnaround accuracy!)
-  const handleMarkBookingRead = async (booking, bookingType = 'room', silent = false) => {
+  // Supports either boolean `silent` (legacy: suppresses both toast & email, e.g. when completing Room Ready / Issued)
+  // or an options object `{ silentToast, sendEmail, readSource }` (used by automatic scroll-to-read).
+  const handleMarkBookingRead = async (booking, bookingType = 'room', optionsOrSilent = false) => {
     if (!booking?.id) return;
-    if (acknowledgedMap[booking.id]) return;
+    if (acknowledgedMapRef.current[booking.id] || autoReadSentRef.current.has(booking.id)) return;
+
+    const opts =
+      typeof optionsOrSilent === 'object' && optionsOrSilent !== null
+        ? optionsOrSilent
+        : {
+            silentToast: Boolean(optionsOrSilent),
+            sendEmail: !optionsOrSilent,
+            readSource: optionsOrSilent ? 'manual' : 'manual',
+          };
+    const silentToast = Boolean(opts.silentToast);
+    const sendEmail = opts.sendEmail !== false;
+    const readSource = opts.readSource === 'scroll' ? 'scroll' : 'manual';
+
+    autoReadSentRef.current.add(booking.id);
     const nowIso = new Date().toISOString();
     const who = staffNameRef.current || 'Campus Staff';
     const title =
@@ -398,13 +450,16 @@ function ScotMobileApp() {
         : `${booking.room || 'Room'} (${shortenBuilding(booking.building)})`;
 
     setAcknowledgedMap((prev) => {
+      if (prev[booking.id]) return prev;
       const next = {
         ...prev,
         [booking.id]: {
           acknowledgedAt: nowIso,
           staffName: who,
+          readSource,
         },
       };
+      acknowledgedMapRef.current = next;
       AsyncStorage.setItem(STORAGE_ACK_MAP, JSON.stringify(next)).catch(() => {});
       return next;
     });
@@ -420,26 +475,40 @@ function ScotMobileApp() {
       return next;
     });
 
+    const isPreviewSample = String(booking.id).startsWith('prev-');
     recordStaffAcknowledgement({
       bookingId: booking.id,
       bookingType,
       ackType: 'read',
+      readSource,
       title,
       date: booking.date || selectedDate,
       startTime: booking.startTime || '',
       endTime: booking.endTime || '',
       staffName: who,
-      portalUrl: silent ? '' : portalUrl,
-      apiKey: silent ? '' : apiKey,
+      portalUrl: sendEmail && !isPreviewSample ? portalUrl : '',
+      apiKey: sendEmail && !isPreviewSample ? apiKey : '',
     });
 
-    if (!silent) {
+    if (!silentToast) {
       showToast({
         id: `ack-${booking.id}-${Date.now()}`,
         title: `Marked as Read: ${bookingType === 'equipment' ? 'Equipment' : booking.room}`,
         body: `Recorded at ${readTimeStr} & emailed manager`,
       });
     }
+  };
+
+  // Automatic Mark-as-Read triggered when supporting staff scroll a booking into view:
+  // Saves Read timestamp live to Firestore & emails manager (deduplicated once per booking) without toast spam,
+  // while keeping "Mark Ready" / "Mark Issued" pending so management can distinguish Read vs Work Done!
+  const handleAutoMarkBookingRead = (booking, bookingType = 'room') => {
+    if (!configLoaded || syncStatus === 'preview') return;
+    handleMarkBookingRead(booking, bookingType, {
+      silentToast: true,
+      sendEmail: true,
+      readSource: 'scroll',
+    });
   };
 
   // Batch Mark Multiple Bookings as Read in a single atomic state update (no race conditions!)
@@ -966,14 +1035,14 @@ function ScotMobileApp() {
   const tomorrowStr = format(addDays(new Date(), 1), 'yyyy-MM-dd');
   const isToday = selectedDate === todayStr;
 
-  // 1. 30-Minute Classroom Booking Reminders
+  // 1. 30-Minute Classroom Booking Reminders (stays active until Room Ready work is actually done!)
   const dueRoomReminders = useMemo(() => {
     const nowMs = now.getTime();
     const todayReady = readyRoomsByDate[todayStr] || [];
     return (bookings || [])
       .filter((b) => {
         if (!b || b.date !== todayStr) return false;
-        if (todayReady.includes(b.id) || Boolean(acknowledgedMap[b.id])) return false;
+        if (todayReady.includes(b.id)) return false;
         const startDt = parseBookingDateTime(b.date, b.startTime);
         const endDt = parseBookingDateTime(b.date, b.endTime);
         if (!startDt || !endDt) return false;
@@ -985,7 +1054,7 @@ function ScotMobileApp() {
         return { ...b, reminderKind: 'room', minsUntilStart };
       })
       .sort((a, b) => a.minsUntilStart - b.minsUntilStart);
-  }, [bookings, todayStr, now, readyRoomsByDate, acknowledgedMap]);
+  }, [bookings, todayStr, now, readyRoomsByDate]);
 
   // 2. 3-Hour Prep + 30-Min Urgent Equipment Reminders
   const dueEquipmentReminders = useMemo(() => {
@@ -1130,7 +1199,7 @@ function ScotMobileApp() {
     }
   }, [configLoaded, dueRoomReminders, dueEquipmentReminders, todayStr]);
 
-  // Plain-English Summary + Shift Readiness Progress Bar
+  // Plain-English Summary + Shift Readiness Progress Bar (strictly separates Seen/Read vs Work Done!)
   const daySummary = useMemo(() => {
     const dayRooms = bookings
       .filter((b) => b.date === selectedDate)
@@ -1138,10 +1207,13 @@ function ScotMobileApp() {
     const dayEq = equipmentBookings.filter((e) => e.date === selectedDate);
     const dayReadyIds = readyRoomsByDate[selectedDate] || [];
 
-    const roomsDone = dayRooms.filter((b) => dayReadyIds.includes(b.id) || Boolean(acknowledgedMap[b.id])).length;
+    const roomsDone = dayRooms.filter((b) => dayReadyIds.includes(b.id)).length;
+    const roomsSeen = dayRooms.filter((b) => dayReadyIds.includes(b.id) || Boolean(acknowledgedMap[b.id])).length;
     const eqDone = dayEq.filter((e) => e.issued || readyEqIds.includes(e.id)).length;
+    const eqSeen = dayEq.filter((e) => e.issued || readyEqIds.includes(e.id) || Boolean(acknowledgedMap[e.id])).length;
     const totalTasks = dayRooms.length + dayEq.length;
     const completedTasks = roomsDone + eqDone;
+    const seenTasks = roomsSeen + eqSeen;
     const progressPct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 100;
 
     const pendingEq = dayEq.length - eqDone;
@@ -1168,6 +1240,7 @@ function ScotMobileApp() {
       pendingEq,
       totalTasks,
       completedTasks,
+      seenTasks,
       progressPct,
     };
   }, [bookings, equipmentBookings, selectedDate, isToday, now, readyRoomsByDate, readyEqIds, acknowledgedMap]);
@@ -1276,9 +1349,15 @@ function ScotMobileApp() {
 
       {/* Main Scrollable Content */}
       <ScrollView
+        ref={mainScrollRef}
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={150}
+        onLayout={measureScrollViewport}
+        onScroll={() => bumpScrollTick(false)}
+        onScrollEndDrag={() => bumpScrollTick(true)}
+        onMomentumScrollEnd={() => bumpScrollTick(true)}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -1371,77 +1450,98 @@ function ScotMobileApp() {
             {activeReminders.map((rem) => {
               if (rem.reminderKind === 'room') {
                 const isUrgent = rem.minsUntilStart <= 10;
+                const isSeen = Boolean(acknowledgedMap[rem.id]);
                 return (
-                  <View
+                  <AutoReadTracker
                     key={`rem-room-${rem.id}`}
-                    style={[
-                      styles.reminderBanner,
-                      styles.roomReminderBanner,
-                      isUrgent && styles.reminderBannerUrgent,
-                    ]}
+                    itemId={`rem-room-${rem.id}`}
+                    enabled={!isSeen}
+                    scrollTick={scrollTick}
+                    viewport={scrollViewport}
+                    onAutoRead={() => handleAutoMarkBookingRead(rem, 'room')}
                   >
-                    <View style={styles.reminderTopRow}>
-                      <View
-                        style={[
-                          styles.reminderBadge,
-                          styles.roomReminderBadge,
-                          isUrgent && styles.reminderBadgeUrgent,
-                        ]}
-                      >
-                        <Text
+                    <View
+                      style={[
+                        styles.reminderBanner,
+                        styles.roomReminderBanner,
+                        isUrgent && styles.reminderBannerUrgent,
+                      ]}
+                    >
+                      <View style={styles.reminderTopRow}>
+                        <View
                           style={[
-                            styles.reminderBadgeText,
-                            { color: isUrgent ? '#fecaca' : '#c7d2fe' },
+                            styles.reminderBadge,
+                            styles.roomReminderBadge,
+                            isUrgent && styles.reminderBadgeUrgent,
                           ]}
                         >
-                          {rem.minsUntilStart <= 0
-                            ? 'OVERDUE · KEY NOT TAKEN — MANAGER WARNED'
-                            : `ROOM · ${formatCountdown(rem.minsUntilStart)}`}
+                          <Text
+                            style={[
+                              styles.reminderBadgeText,
+                              { color: isUrgent ? '#fecaca' : '#c7d2fe' },
+                            ]}
+                          >
+                            {rem.minsUntilStart <= 0
+                              ? 'OVERDUE · KEY NOT TAKEN — MANAGER WARNED'
+                              : `ROOM · ${formatCountdown(rem.minsUntilStart)}`}
+                          </Text>
+                        </View>
+                        <Text style={styles.reminderTime}>
+                          {formatTimeRange12h(rem.startTime, rem.endTime)}
                         </Text>
                       </View>
-                      <Text style={styles.reminderTime}>
-                        {formatTimeRange12h(rem.startTime, rem.endTime)}
+
+                      <Text style={styles.reminderItems}>
+                        {rem.room} · {shortenBuilding(rem.building)}
                       </Text>
-                    </View>
+                      <HandoverKeyTag handedOver={false} compact />
+                      <Text style={styles.reminderMeta}>
+                        {rem.department || rem.reason || 'Scheduled Class'}
+                        {rem.seats ? ` · ${rem.seats} seats` : ''}
+                      </Text>
+                      {!!rem.specialRequirement && (
+                        <Text style={styles.reminderNote}>Note: {rem.specialRequirement}</Text>
+                      )}
 
-                    <Text style={styles.reminderItems}>
-                      {rem.room} · {shortenBuilding(rem.building)}
-                    </Text>
-                    <HandoverKeyTag handedOver={false} compact />
-                    <Text style={styles.reminderMeta}>
-                      {rem.department || rem.reason || 'Scheduled Class'}
-                      {rem.seats ? ` · ${rem.seats} seats` : ''}
-                    </Text>
-                    {!!rem.specialRequirement && (
-                      <Text style={styles.reminderNote}>Note: {rem.specialRequirement}</Text>
-                    )}
-
-                    <View style={styles.reminderActionRow}>
-                      <TouchableOpacity
-                        activeOpacity={0.82}
-                        onPress={() => handleMarkBookingRead(rem, 'room')}
-                        style={styles.reminderReadBtn}
-                      >
-                        <Ionicons name="checkmark-done" size={17} color="#c7d2fe" />
-                        <Text style={styles.reminderReadText}>Mark as Read</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        disabled={Boolean(readyingIds[rem.id])}
-                        activeOpacity={0.82}
-                        onPress={() => handleMarkRoomReady(rem)}
-                        style={styles.reminderPrimaryBtn}
-                      >
-                        {readyingIds[rem.id] ? (
-                          <ActivityIndicator size="small" color="#fff" />
-                        ) : (
-                          <Ionicons name="checkmark-circle" size={17} color="#fff" />
-                        )}
-                        <Text style={styles.reminderPrimaryText}>
-                          {readyingIds[rem.id] ? 'Sending…' : 'Room Ready'}
-                        </Text>
-                      </TouchableOpacity>
+                      <View style={styles.reminderActionRow}>
+                        <TouchableOpacity
+                          disabled={isSeen}
+                          activeOpacity={0.82}
+                          onPress={() => handleMarkBookingRead(rem, 'room')}
+                          style={[styles.reminderReadBtn, isSeen && styles.reminderSeenBtn]}
+                        >
+                          <Ionicons
+                            name={isSeen ? 'checkmark-done' : 'eye-outline'}
+                            size={17}
+                            color={isSeen ? '#6ee7b7' : '#c7d2fe'}
+                          />
+                          <Text
+                            style={[
+                              styles.reminderReadText,
+                              isSeen && { color: '#6ee7b7' },
+                            ]}
+                          >
+                            {isSeen ? 'Seen ✓' : 'Mark Read'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          disabled={Boolean(readyingIds[rem.id])}
+                          activeOpacity={0.82}
+                          onPress={() => handleMarkRoomReady(rem)}
+                          style={styles.reminderPrimaryBtn}
+                        >
+                          {readyingIds[rem.id] ? (
+                            <ActivityIndicator size="small" color="#fff" />
+                          ) : (
+                            <Ionicons name="checkmark-circle" size={17} color="#fff" />
+                          )}
+                          <Text style={styles.reminderPrimaryText}>
+                            {readyingIds[rem.id] ? 'Sending…' : 'Room Ready'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
-                  </View>
+                  </AutoReadTracker>
                 );
               }
 
@@ -1449,68 +1549,76 @@ function ScotMobileApp() {
               const isSeen = Boolean(acknowledgedMap[rem.id]);
               const isUrgent = rem.isFinal30Min;
               return (
-                <View
+                <AutoReadTracker
                   key={`rem-eq-${rem.id}`}
-                  style={[styles.reminderBanner, isUrgent && styles.reminderBannerUrgent]}
+                  itemId={`rem-eq-${rem.id}`}
+                  enabled={!isSeen}
+                  scrollTick={scrollTick}
+                  viewport={scrollViewport}
+                  onAutoRead={() => handleAutoMarkBookingRead(rem, 'equipment')}
                 >
-                  <View style={styles.reminderTopRow}>
-                    <View style={[styles.reminderBadge, isUrgent && styles.reminderBadgeUrgent]}>
-                      <Text style={[styles.reminderBadgeText, isUrgent && { color: '#fecaca' }]}>
-                        {rem.minsUntilStart <= 0
-                          ? 'OVERDUE · NOT ISSUED — MANAGER WARNED'
-                          : `EQUIPMENT · ${formatCountdown(rem.minsUntilStart)}`}
+                  <View
+                    style={[styles.reminderBanner, isUrgent && styles.reminderBannerUrgent]}
+                  >
+                    <View style={styles.reminderTopRow}>
+                      <View style={[styles.reminderBadge, isUrgent && styles.reminderBadgeUrgent]}>
+                        <Text style={[styles.reminderBadgeText, isUrgent && { color: '#fecaca' }]}>
+                          {rem.minsUntilStart <= 0
+                            ? 'OVERDUE · NOT ISSUED — MANAGER WARNED'
+                            : `EQUIPMENT · ${formatCountdown(rem.minsUntilStart)}`}
+                        </Text>
+                      </View>
+                      <Text style={styles.reminderTime}>
+                        {formatTimeRange12h(rem.startTime, rem.endTime)}
                       </Text>
                     </View>
-                    <Text style={styles.reminderTime}>
-                      {formatTimeRange12h(rem.startTime, rem.endTime)}
+
+                    <Text style={styles.reminderItems}>{rem.itemsSummary || 'Equipment'}</Text>
+                    <Text style={styles.reminderMeta}>
+                      {rem.location || 'SCOT Campus'}
+                      {rem.department ? ` · ${rem.department}` : ''}
                     </Text>
-                  </View>
 
-                  <Text style={styles.reminderItems}>{rem.itemsSummary || 'Equipment'}</Text>
-                  <Text style={styles.reminderMeta}>
-                    {rem.location || 'SCOT Campus'}
-                    {rem.department ? ` · ${rem.department}` : ''}
-                  </Text>
-
-                  <View style={styles.reminderActionRow}>
-                    <TouchableOpacity
-                      disabled={isSeen}
-                      activeOpacity={0.82}
-                      onPress={() => handleMarkBookingRead(rem, 'equipment')}
-                      style={[styles.reminderReadBtn, isSeen && styles.reminderSeenBtn]}
-                    >
-                      <Ionicons
-                        name={isSeen ? 'checkmark-done' : 'eye-outline'}
-                        size={17}
-                        color={isSeen ? '#6ee7b7' : '#c7d2fe'}
-                      />
-                      <Text
-                        style={[
-                          styles.reminderReadText,
-                          isSeen && { color: '#6ee7b7' },
-                        ]}
+                    <View style={styles.reminderActionRow}>
+                      <TouchableOpacity
+                        disabled={isSeen}
+                        activeOpacity={0.82}
+                        onPress={() => handleMarkBookingRead(rem, 'equipment')}
+                        style={[styles.reminderReadBtn, isSeen && styles.reminderSeenBtn]}
                       >
-                        {isSeen ? 'Seen ✓' : 'Mark Read'}
-                      </Text>
-                    </TouchableOpacity>
+                        <Ionicons
+                          name={isSeen ? 'checkmark-done' : 'eye-outline'}
+                          size={17}
+                          color={isSeen ? '#6ee7b7' : '#c7d2fe'}
+                        />
+                        <Text
+                          style={[
+                            styles.reminderReadText,
+                            isSeen && { color: '#6ee7b7' },
+                          ]}
+                        >
+                          {isSeen ? 'Seen ✓' : 'Mark Read'}
+                        </Text>
+                      </TouchableOpacity>
 
-                    <TouchableOpacity
-                      disabled={isBusy}
-                      activeOpacity={0.82}
-                      onPress={() => handleMarkEquipmentIssued(rem)}
-                      style={styles.reminderTickBtn}
-                    >
-                      {isBusy ? (
-                        <ActivityIndicator size="small" color="#fff" />
-                      ) : (
-                        <Ionicons name="radio-button-off" size={18} color="#fde68a" />
-                      )}
-                      <Text style={styles.reminderTickText}>
-                        {isBusy ? 'Sending…' : 'Mark Issued'}
-                      </Text>
-                    </TouchableOpacity>
+                      <TouchableOpacity
+                        disabled={isBusy}
+                        activeOpacity={0.82}
+                        onPress={() => handleMarkEquipmentIssued(rem)}
+                        style={styles.reminderTickBtn}
+                      >
+                        {isBusy ? (
+                          <ActivityIndicator size="small" color="#fff" />
+                        ) : (
+                          <Ionicons name="radio-button-off" size={18} color="#fde68a" />
+                        )}
+                        <Text style={styles.reminderTickText}>
+                          {isBusy ? 'Sending…' : 'Mark Issued'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
-                </View>
+                </AutoReadTracker>
               );
             })}
           </View>
@@ -1597,7 +1705,7 @@ function ScotMobileApp() {
             <View style={styles.progressWrap}>
               <View style={styles.progressHeader}>
                 <Text style={styles.progressLabel}>
-                  Staff Readiness ({daySummary.completedTasks} of {daySummary.totalTasks} checked)
+                  Work Done ({daySummary.completedTasks}/{daySummary.totalTasks}) · Seen ({daySummary.seenTasks}/{daySummary.totalTasks})
                 </Text>
                 <Text
                   style={[
@@ -1634,8 +1742,11 @@ function ScotMobileApp() {
             readyIds={readyRoomsByDate[selectedDate] || []}
             readyingIds={readyingIds}
             acknowledgedMap={acknowledgedMap}
+            scrollTick={scrollTick}
+            scrollViewport={scrollViewport}
             onMarkReady={handleMarkRoomReady}
             onMarkRead={handleMarkBookingRead}
+            onAutoRead={handleAutoMarkBookingRead}
             onSelectBooking={setSelectedBooking}
           />
         )}
@@ -1647,6 +1758,11 @@ function ScotMobileApp() {
             selectedDate={selectedDate}
             isToday={isToday}
             now={now}
+            acknowledgedMap={acknowledgedMap}
+            readyIds={readyRoomsByDate[selectedDate] || []}
+            scrollTick={scrollTick}
+            scrollViewport={scrollViewport}
+            onAutoRead={handleAutoMarkBookingRead}
             onSelectBooking={setSelectedBooking}
           />
         )}
@@ -1659,7 +1775,10 @@ function ScotMobileApp() {
             readyEqIds={readyEqIds}
             acknowledgedMap={acknowledgedMap}
             issuingIds={issuingIds}
+            scrollTick={scrollTick}
+            scrollViewport={scrollViewport}
             onMarkRead={handleMarkBookingRead}
+            onAutoRead={handleAutoMarkBookingRead}
             onMarkIssued={handleMarkEquipmentIssued}
           />
         )}

@@ -442,6 +442,7 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
         .send({
           bookingId: 'ack_keyless_1',
           bookingType: 'room',
+          readSource: 'scroll',
           title: 'Board Room',
           date: '2026-12-01',
           startTime: '09:00',
@@ -449,7 +450,11 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
         });
       expect(ackRes.status).toBe(200);
       expect(ackRes.body.ok).toBe(true);
+      expect(ackRes.body.emailSent).toBe(true);
+      expect(ackRes.body.readSource).toBe('scroll');
       expect(sendMailMock).toHaveBeenCalledTimes(3);
+      expect(sendMailMock.mock.calls[2][0].html).toContain('Auto-Read on Scroll');
+      expect(sendMailMock.mock.calls[2][0].html).toContain('Still Pending');
     });
   });
 });

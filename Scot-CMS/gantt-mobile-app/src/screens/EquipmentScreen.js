@@ -7,6 +7,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'rea
 import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
 import { COLORS, formatTimeRange12h } from '../theme/colors';
+import AutoReadTracker from '../components/AutoReadTracker';
 import {
   exportEquipmentPdf,
   exportEquipmentExcelSheet,
@@ -38,7 +39,10 @@ const EquipmentScreen = ({
   readyEqIds,
   acknowledgedMap = {},
   issuingIds = {},
+  scrollTick = 0,
+  scrollViewport = null,
   onMarkRead,
+  onAutoRead,
   onMarkIssued,
 }) => {
   const [scope, setScope] = useState('upcoming'); // 'day' | 'upcoming' | 'all'
@@ -160,32 +164,36 @@ const EquipmentScreen = ({
           {filtered.map((b) => {
             const isIssued = Boolean(b.issued) || readyEqIds.includes(b.id);
             const isBusy = Boolean(issuingIds[b.id]);
+            const ack = acknowledgedMap[b.id];
+            const isSeen = Boolean(ack) || isIssued;
+            const seenTime = formatAckTime(ack?.acknowledgedAt);
             return (
-              <View key={b.id} style={[styles.card, isIssued && styles.cardIssued]}>
-                {/* Top Row: Date & Friendly Time + Seen Badge */}
-                {(() => {
-                  const ack = acknowledgedMap[b.id];
-                  const isSeen = Boolean(ack) || isIssued;
-                  const seenTime = formatAckTime(ack?.acknowledgedAt);
-                  return (
-                    <View style={styles.topRow}>
-                      <View style={styles.datePill}>
-                        <Ionicons name="calendar-outline" size={14} color="#a5b4fc" />
-                        <Text style={styles.dateText}>
-                          {formatFriendlyDate(b.date, todayStr)} · {formatTimeRange12h(b.startTime, b.endTime)}
+              <AutoReadTracker
+                key={b.id}
+                itemId={b.id}
+                enabled={!isSeen}
+                scrollTick={scrollTick}
+                viewport={scrollViewport}
+                onAutoRead={() => onAutoRead?.(b, 'equipment')}
+              >
+                <View style={[styles.card, isIssued && styles.cardIssued]}>
+                  {/* Top Row: Date & Friendly Time + Seen Badge */}
+                  <View style={styles.topRow}>
+                    <View style={styles.datePill}>
+                      <Ionicons name="calendar-outline" size={14} color="#a5b4fc" />
+                      <Text style={styles.dateText}>
+                        {formatFriendlyDate(b.date, todayStr)} · {formatTimeRange12h(b.startTime, b.endTime)}
+                      </Text>
+                    </View>
+                    {isSeen && (
+                      <View style={styles.seenPill}>
+                        <Ionicons name="checkmark-done" size={13} color="#6ee7b7" />
+                        <Text style={styles.seenPillText}>
+                          {seenTime ? `Seen ${seenTime}` : 'Seen'}
                         </Text>
                       </View>
-                      {isSeen && (
-                        <View style={styles.seenPill}>
-                          <Ionicons name="checkmark-done" size={13} color="#6ee7b7" />
-                          <Text style={styles.seenPillText}>
-                            {seenTime ? `Seen ${seenTime}` : 'Seen'}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                  );
-                })()}
+                    )}
+                  </View>
 
                 {/* Equipment Items (Large & Clear) */}
                 <View style={styles.tagsWrap}>
@@ -286,7 +294,8 @@ const EquipmentScreen = ({
                     </View>
                   );
                 })()}
-              </View>
+                </View>
+              </AutoReadTracker>
             );
           })}
         </View>
