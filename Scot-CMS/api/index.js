@@ -6,9 +6,9 @@ const express    = require('express');
 const cors       = require('cors');
 const nodemailer = require('nodemailer');
 const { google } = require('googleapis');
-const admin      = require('firebase-admin');
 const { getFirestore } = require('firebase-admin/firestore');
-const { cert }   = require('firebase-admin/app');
+const { cert, getApps, initializeApp } = require('firebase-admin/app');
+const { getMessaging } = require('firebase-admin/messaging');
 
 const APP_NAME = 'SCOT Facility Management System';
 const APP_TAG  = 'SCOT FMS';
@@ -83,27 +83,23 @@ const parseServiceAccountEnv = (raw) => {
   }
 };
 
-if (process.env.NODE_ENV !== 'test') {
+if (process.env.NODE_ENV !== 'test' && getApps().length === 0) {
   try {
-    admin.app();
-  } catch {
-    try {
-      const serviceAccount =
-        parseServiceAccountEnv(process.env.FIREBASE_SERVICE_ACCOUNT_JSON) ||
-        parseServiceAccountEnv(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
-      if (serviceAccount && serviceAccount.project_id && serviceAccount.private_key) {
-        admin.initializeApp({
-          credential: admin.credential ? admin.credential.cert(serviceAccount) : cert(serviceAccount),
-          projectId: serviceAccount.project_id || FIREBASE_PROJECT_ID,
-        });
-        _firebaseProjectId = serviceAccount.project_id;
-      } else {
-        _firebaseInitError = 'No valid FIREBASE_SERVICE_ACCOUNT_JSON / GOOGLE_SERVICE_ACCOUNT_JSON found';
-      }
-    } catch (initErr) {
-      _firebaseInitError = initErr.message || String(initErr);
-      console.error('[FIREBASE ADMIN] Failed to initialize:', initErr.message);
+    const serviceAccount =
+      parseServiceAccountEnv(process.env.FIREBASE_SERVICE_ACCOUNT_JSON) ||
+      parseServiceAccountEnv(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    if (serviceAccount && serviceAccount.project_id && serviceAccount.private_key) {
+      initializeApp({
+        credential: cert(serviceAccount),
+        projectId: serviceAccount.project_id || FIREBASE_PROJECT_ID,
+      });
+      _firebaseProjectId = serviceAccount.project_id;
+    } else {
+      _firebaseInitError = 'No valid FIREBASE_SERVICE_ACCOUNT_JSON / GOOGLE_SERVICE_ACCOUNT_JSON found';
     }
+  } catch (initErr) {
+    _firebaseInitError = initErr.message || String(initErr);
+    console.error('[FIREBASE ADMIN] Failed to initialize:', initErr.message);
   }
 }
 
@@ -450,7 +446,7 @@ const safeCompare = (a, b) => {
   return crypto.timingSafeEqual(bufA, bufB);
 };
 
-const hasFirebaseAdmin = () => Array.isArray(admin?.apps) && admin.apps.length > 0;
+const hasFirebaseAdmin = () => getApps().length > 0 && _firebaseProjectId === FIREBASE_PROJECT_ID;
 
 const getActiveGanttApiKeys = async (forceRefresh = false) => {
   const keys = [];
@@ -1136,8 +1132,7 @@ const sendStaffPushNotification = async ({ title, body, data = {}, urgent = fals
 
     const canSendDirectFcm =
       hasFirebaseAdmin() &&
-      _firebaseProjectId === FIREBASE_PROJECT_ID &&
-      typeof admin.messaging === 'function';
+      typeof getMessaging === 'function';
 
     const fcmTokens = canSendDirectFcm
       ? [...new Set(tokenDocs.map((d) => d.fcmToken).filter(Boolean))]
@@ -1165,7 +1160,7 @@ const sendStaffPushNotification = async ({ title, body, data = {}, urgent = fals
 
     // 1. Direct high-priority FCM push via Firebase Admin SDK (wakes closed apps & locked screens immediately)
     if (fcmTokens.length > 0) {
-      const messaging = admin.messaging();
+      const messaging = getMessaging();
       for (let i = 0; i < fcmTokens.length; i += 500) {
         const batch = fcmTokens.slice(i, i + 500);
         const resp = await messaging.sendEachForMulticast({
