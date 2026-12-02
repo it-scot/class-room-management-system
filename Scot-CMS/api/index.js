@@ -54,19 +54,54 @@ const GANTT_BUILDINGS = {
   ],
 };
 
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'scot-class-mgt-new';
+let _firebaseInitError = null;
+let _firebaseProjectId = null;
+
+const parseServiceAccountEnv = (raw) => {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed.private_key === 'string') {
+      parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+    }
+    return parsed;
+  } catch {
+    try {
+      // Support base64-encoded service account JSON
+      const decoded = Buffer.from(trimmed, 'base64').toString('utf8');
+      const parsed = JSON.parse(decoded);
+      if (parsed && typeof parsed.private_key === 'string') {
+        parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+};
+
 if (process.env.NODE_ENV !== 'test') {
   try {
     admin.app();
   } catch {
     try {
-      const serviceAccount = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '{}');
-      if (serviceAccount && serviceAccount.project_id) {
+      const serviceAccount =
+        parseServiceAccountEnv(process.env.FIREBASE_SERVICE_ACCOUNT_JSON) ||
+        parseServiceAccountEnv(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+      if (serviceAccount && serviceAccount.project_id && serviceAccount.private_key) {
         admin.initializeApp({
-          credential: cert(serviceAccount),
-          projectId: serviceAccount.project_id || 'scot-class-mgt-new',
+          credential: admin.credential ? admin.credential.cert(serviceAccount) : cert(serviceAccount),
+          projectId: serviceAccount.project_id || FIREBASE_PROJECT_ID,
         });
+        _firebaseProjectId = serviceAccount.project_id;
+      } else {
+        _firebaseInitError = 'No valid FIREBASE_SERVICE_ACCOUNT_JSON / GOOGLE_SERVICE_ACCOUNT_JSON found';
       }
     } catch (initErr) {
+      _firebaseInitError = initErr.message || String(initErr);
       console.error('[FIREBASE ADMIN] Failed to initialize:', initErr.message);
     }
   }
@@ -972,10 +1007,11 @@ app.post('/api/gantt/room/ready', requireMobileAppOrApiKey, async (req, res) => 
   }
 });
 
-// ─── Native Background Push Notifications (Android FCM + Expo Push Fallback) ──
+// ─── Native Background Push Notifications (Direct FCM + Expo Push + Firestore REST Fallback) ──
 // Wakes supporting staff phones immediately even when the app is closed or screen is locked.
 const PUSH_TOKENS_COLLECTION = 'staff_push_tokens';
 const ANDROID_ALERT_CHANNEL_ID = 'scot-alerts';
+const FIRESTORE_REST_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
 
 const hashPushToken = (token) =>
   crypto.createHash('sha256').update(String(token || '')).digest('hex').slice(0, 32);
@@ -990,40 +1026,145 @@ const stringifyPushData = (data = {}) => {
   return out;
 };
 
+const parseFirestoreRestDoc = (docObj) => {
+  if (!docObj || !docObj.fields) return null;
+  const f = docObj.fields;
+  const readStr = (key) => f[key]?.stringValue || '';
+  const readBool = (key) => (f[key]?.booleanValue !== undefined ? Boolean(f[key].booleanValue) : true);
+  const nameParts = String(docObj.name || '').split('/');
+  return {
+    id: nameParts[nameParts.length - 1] || '',
+    fcmToken: readStr('fcmToken'),
+    expoPushToken: readStr('expoPushToken'),
+    platform: readStr('platform') || 'android',
+    staffName: readStr('staffName') || 'Campus Staff',
+    active: readBool('active'),
+    updatedAt: readStr('updatedAt'),
+  };
+};
+
+const readPushTokensFromFirestoreRest = async () => {
+  if (typeof fetch !== 'function' || process.env.NODE_ENV === 'test') return [];
+  try {
+    const res = await fetch(`${FIRESTORE_REST_BASE}/${PUSH_TOKENS_COLLECTION}?pageSize=200`);
+    if (!res.ok) return [];
+    const json = await res.json().catch(() => ({}));
+    return (json.documents || [])
+      .map(parseFirestoreRestDoc)
+      .filter((d) => d && d.active !== false && (d.fcmToken || d.expoPushToken));
+  } catch (err) {
+    console.warn('[PUSH REST READ] Skipped:', err.message);
+    return [];
+  }
+};
+
+const writePushTokenToFirestoreRest = async (docId, record) => {
+  if (typeof fetch !== 'function' || process.env.NODE_ENV === 'test') return false;
+  try {
+    const fields = {
+      platform: { stringValue: String(record.platform || 'android') },
+      staffName: { stringValue: String(record.staffName || 'Campus Staff') },
+      active: { booleanValue: true },
+      updatedAt: { stringValue: String(record.updatedAt || new Date().toISOString()) },
+    };
+    if (record.fcmToken) fields.fcmToken = { stringValue: String(record.fcmToken) };
+    if (record.expoPushToken) fields.expoPushToken = { stringValue: String(record.expoPushToken) };
+    const res = await fetch(`${FIRESTORE_REST_BASE}/${PUSH_TOKENS_COLLECTION}/${encodeURIComponent(docId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields }),
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('[PUSH REST WRITE] Skipped:', err.message);
+    return false;
+  }
+};
+
+const loadAllActivePushTokens = async (targetToken = null) => {
+  const canUseAdminFirestore = hasFirebaseAdmin() && _firebaseProjectId === FIREBASE_PROJECT_ID;
+  if (canUseAdminFirestore) {
+    try {
+      const db = getFirestore();
+      if (targetToken) {
+        const snap = await db.collection(PUSH_TOKENS_COLLECTION).doc(hashPushToken(targetToken)).get();
+        if (snap.exists) return [{ id: snap.id, ...snap.data() }];
+        return [
+          {
+            id: hashPushToken(targetToken),
+            ...(String(targetToken).startsWith('ExponentPushToken[')
+              ? { expoPushToken: targetToken }
+              : { fcmToken: targetToken }),
+          },
+        ];
+      }
+      const snap = await db.collection(PUSH_TOKENS_COLLECTION).where('active', '==', true).get();
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (err) {
+      console.warn('[PUSH ADMIN READ] Falling back to REST:', err.message);
+    }
+  }
+
+  if (targetToken) {
+    return [
+      {
+        id: hashPushToken(targetToken),
+        ...(String(targetToken).startsWith('ExponentPushToken[')
+          ? { expoPushToken: targetToken }
+          : { fcmToken: targetToken }),
+      },
+    ];
+  }
+  return readPushTokensFromFirestoreRest();
+};
+
 const sendStaffPushNotification = async ({ title, body, data = {}, urgent = false, targetToken = null }) => {
-  if (!hasFirebaseAdmin()) {
-    return { sent: 0, skipped: true, reason: 'firebase_admin_unavailable' };
+  if (process.env.NODE_ENV === 'test') {
+    return { sent: 0, skipped: true, reason: 'test_env' };
   }
   try {
-    const db = getFirestore();
-    let tokenDocs = [];
-    if (targetToken) {
-      const snap = await db.collection(PUSH_TOKENS_COLLECTION).doc(hashPushToken(targetToken)).get();
-      if (snap.exists) {
-        tokenDocs = [{ id: snap.id, ...snap.data() }];
-      } else {
-        tokenDocs = [{ id: hashPushToken(targetToken), fcmToken: targetToken }];
-      }
-    } else {
-      const snap = await db.collection(PUSH_TOKENS_COLLECTION).where('active', '==', true).get();
-      tokenDocs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const tokenDocs = await loadAllActivePushTokens(targetToken);
+    if (tokenDocs.length === 0) {
+      return {
+        sent: 0,
+        targeted: 0,
+        reason: 'no_registered_devices',
+        hasFirebaseAdmin: hasFirebaseAdmin(),
+        firebaseProjectId: _firebaseProjectId,
+      };
     }
 
-    const fcmTokens = [...new Set(tokenDocs.map((d) => d.fcmToken).filter(Boolean))];
-    const expoOnlyTokens = [
+    const canSendDirectFcm =
+      hasFirebaseAdmin() &&
+      _firebaseProjectId === FIREBASE_PROJECT_ID &&
+      typeof admin.messaging === 'function';
+
+    const fcmTokens = canSendDirectFcm
+      ? [...new Set(tokenDocs.map((d) => d.fcmToken).filter(Boolean))]
+      : [];
+
+    // Send via Expo Push API for devices not sent via direct FCM (works on Vercel with zero Firebase Admin key!)
+    const expoTokens = [
       ...new Set(
         tokenDocs
-          .filter((d) => !d.fcmToken && d.expoPushToken && String(d.expoPushToken).startsWith('ExponentPushToken['))
+          .filter(
+            (d) =>
+              d.expoPushToken &&
+              String(d.expoPushToken).startsWith('ExponentPushToken[') &&
+              !(canSendDirectFcm && d.fcmToken)
+          )
           .map((d) => d.expoPushToken)
       ),
     ];
 
-    let totalSent = 0;
+    let viaFcm = 0;
+    let viaExpo = 0;
     const staleDocIds = [];
+    const deliveryErrors = [];
     const safeData = stringifyPushData({ ...data, urgent: urgent ? '1' : '0' });
 
     // 1. Direct high-priority FCM push via Firebase Admin SDK (wakes closed apps & locked screens immediately)
-    if (fcmTokens.length > 0 && typeof admin.messaging === 'function') {
+    if (fcmTokens.length > 0) {
       const messaging = admin.messaging();
       for (let i = 0; i < fcmTokens.length; i += 500) {
         const batch = fcmTokens.slice(i, i + 500);
@@ -1057,10 +1198,11 @@ const sendStaffPushNotification = async ({ title, body, data = {}, urgent = fals
             },
           },
         });
-        totalSent += resp.successCount || 0;
+        viaFcm += resp.successCount || 0;
         (resp.responses || []).forEach((r, idx) => {
           if (!r.success) {
             const code = r.error?.code || '';
+            deliveryErrors.push(r.error?.message || code);
             if (
               code === 'messaging/registration-token-not-registered' ||
               code === 'messaging/invalid-registration-token'
@@ -1072,45 +1214,90 @@ const sendStaffPushNotification = async ({ title, body, data = {}, urgent = fals
       }
     }
 
-    // 2. Fallback: Expo Push API for any device without a direct native FCM token
-    if (expoOnlyTokens.length > 0 && typeof fetch === 'function') {
+    // 2. Expo Push API (works with ZERO Firebase Admin SDK on Vercel once FCM V1 key is uploaded to EAS!)
+    if (expoTokens.length > 0 && typeof fetch === 'function') {
       try {
-        const messages = expoOnlyTokens.map((to) => ({
-          to,
-          title: String(title || 'SCOT Live Schedule'),
-          body: String(body || ''),
-          data: safeData,
-          sound: 'default',
-          priority: 'high',
-          channelId: ANDROID_ALERT_CHANNEL_ID,
-        }));
-        const res = await fetch('https://exp.host/--/api/v2/push/send', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(messages),
-        });
-        if (res.ok) totalSent += messages.length;
+        for (let i = 0; i < expoTokens.length; i += 100) {
+          const batch = expoTokens.slice(i, i + 100);
+          const messages = batch.map((to) => ({
+            to,
+            title: String(title || 'SCOT Live Schedule'),
+            body: String(body || ''),
+            data: safeData,
+            sound: 'default',
+            priority: 'high',
+            channelId: ANDROID_ALERT_CHANNEL_ID,
+            ttl: 3600,
+          }));
+          const res = await fetch('https://exp.host/--/api/v2/push/send', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'Accept-Encoding': 'gzip, deflate',
+            },
+            body: JSON.stringify(messages),
+          });
+          const bodyJson = await res.json().catch(() => ({}));
+          const tickets = Array.isArray(bodyJson.data) ? bodyJson.data : [];
+          tickets.forEach((t) => {
+            if (t.status === 'ok') {
+              viaExpo += 1;
+            } else if (t.message) {
+              deliveryErrors.push(t.message);
+            }
+          });
+        }
       } catch (expoErr) {
-        console.warn('[PUSH EXPO FALLBACK] Error:', expoErr.message);
+        deliveryErrors.push(expoErr.message);
+        console.warn('[PUSH EXPO] Error:', expoErr.message);
       }
     }
 
     // Prune expired / uninstalled device tokens
-    if (staleDocIds.length > 0) {
+    if (staleDocIds.length > 0 && canSendDirectFcm) {
+      const db = getFirestore();
       await Promise.allSettled(
         staleDocIds.map((docId) => db.collection(PUSH_TOKENS_COLLECTION).doc(docId).delete())
       );
     }
 
+    const totalSent = viaFcm + viaExpo;
     if (totalSent > 0) {
-      console.log(`[PUSH SENT] "${title}" → ${totalSent} staff device(s)`);
+      console.log(`[PUSH SENT] "${title}" → ${totalSent} staff device(s) (FCM:${viaFcm}, Expo:${viaExpo})`);
     }
-    return { sent: totalSent, targeted: fcmTokens.length + expoOnlyTokens.length };
+    return {
+      sent: totalSent,
+      targeted: fcmTokens.length + expoTokens.length,
+      viaFcm,
+      viaExpo,
+      ...(deliveryErrors.length > 0 ? { errors: deliveryErrors.slice(0, 5) } : {}),
+    };
   } catch (err) {
     console.error('[PUSH SEND] Error:', err.message);
     return { sent: 0, error: err.message };
   }
 };
+
+// Diagnostics endpoint: check push delivery readiness & registered device count (no secrets exposed)
+app.get('/api/gantt/push/status', requireMobileAppOrApiKey, async (_req, res) => {
+  try {
+    const tokens = await loadAllActivePushTokens();
+    res.json({
+      ok: true,
+      hasFirebaseAdmin: hasFirebaseAdmin(),
+      firebaseProjectId: _firebaseProjectId,
+      expectedProjectId: FIREBASE_PROJECT_ID,
+      firebaseAdminMatchesProject: hasFirebaseAdmin() && _firebaseProjectId === FIREBASE_PROJECT_ID,
+      ...(hasFirebaseAdmin() ? {} : { firebaseInitError: _firebaseInitError }),
+      registeredDevices: tokens.length,
+      fcmTokenCount: tokens.filter((t) => Boolean(t.fcmToken)).length,
+      expoTokenCount: tokens.filter((t) => Boolean(t.expoPushToken)).length,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
 
 // Register Supporting Staff Device Push Token (FCM / Expo) for Closed-App & Lock-Screen Alerts
 app.post('/api/gantt/push/register', requireMobileAppOrApiKey, async (req, res) => {
@@ -1126,23 +1313,30 @@ app.post('/api/gantt/push/register', requireMobileAppOrApiKey, async (req, res) 
     const staffName = String(payload.staffName || 'Campus Staff').trim().slice(0, 60);
     const updatedAt = new Date().toISOString();
     const docId = hashPushToken(fcmToken || expoPushToken);
+    const record = {
+      ...(fcmToken ? { fcmToken } : {}),
+      ...(expoPushToken ? { expoPushToken } : {}),
+      platform,
+      staffName,
+      active: true,
+      updatedAt,
+    };
 
-    if (hasFirebaseAdmin()) {
-      const db = getFirestore();
-      await db.collection(PUSH_TOKENS_COLLECTION).doc(docId).set(
-        {
-          ...(fcmToken ? { fcmToken } : {}),
-          ...(expoPushToken ? { expoPushToken } : {}),
-          platform,
-          staffName,
-          active: true,
-          updatedAt,
-        },
-        { merge: true }
-      );
+    let persisted = false;
+    if (hasFirebaseAdmin() && _firebaseProjectId === FIREBASE_PROJECT_ID) {
+      try {
+        const db = getFirestore();
+        await db.collection(PUSH_TOKENS_COLLECTION).doc(docId).set(record, { merge: true });
+        persisted = true;
+      } catch (err) {
+        console.warn('[PUSH REGISTER ADMIN] Falling back to REST:', err.message);
+      }
+    }
+    if (!persisted) {
+      persisted = await writePushTokenToFirestoreRest(docId, record);
     }
 
-    res.json({ ok: true, id: docId, registered: true, updatedAt });
+    res.json({ ok: true, id: docId, registered: true, persisted, updatedAt });
   } catch (error) {
     console.error('[PUSH REGISTER] Error:', error);
     res.status(500).json({ ok: false, error: 'Failed to register push token' });
@@ -1152,13 +1346,17 @@ app.post('/api/gantt/push/register', requireMobileAppOrApiKey, async (req, res) 
 // Trigger a test background push notification to verify closed-app & lock-screen delivery
 app.post('/api/gantt/push/test', requireMobileAppOrApiKey, async (req, res) => {
   try {
-    const { fcmToken, staffName } = req.body || {};
+    const { fcmToken, expoPushToken, staffName } = req.body || {};
+    const target =
+      (typeof fcmToken === 'string' && fcmToken.trim()) ||
+      (typeof expoPushToken === 'string' && expoPushToken.trim()) ||
+      null;
     const result = await sendStaffPushNotification({
       title: '🔔 SCOT Background Alert Test',
       body: `Push notifications are working on ${staffName || 'your device'} — even when the app is closed!`,
       data: { type: 'test', tab: 'rooms' },
       urgent: true,
-      targetToken: typeof fcmToken === 'string' && fcmToken.trim() ? fcmToken.trim() : null,
+      targetToken: target,
     });
     res.json({ ok: true, ...result });
   } catch (error) {

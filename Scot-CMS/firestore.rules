@@ -97,6 +97,16 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ─── Staff Push Tokens (Mobile app device registration for closed-app / lock-screen alerts) ──
+    match /staff_push_tokens/{tokenId} {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly([
+                               'fcmToken', 'expoPushToken', 'platform', 'staffName', 'active', 'updatedAt'
+                             ]) &&
+                             request.resource.data.active == true;
+      allow delete: if isAdmin();
+    }
+
     // ─── Equipment Catalog (Admin-managed inventory & quantities) ─────────
     match /equipment_catalog/{itemId} {
       allow read:  if true;

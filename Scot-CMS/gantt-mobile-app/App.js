@@ -52,6 +52,7 @@ import {
   syncNativeBackgroundReminders,
   registerForBackgroundPushAsync,
   subscribeNotificationTap,
+  scheduleLockScreenTestAlert,
 } from './src/services/notificationService';
 
 import GanttScreen from './src/screens/GanttScreen';
@@ -369,12 +370,23 @@ function ScotMobileApp() {
     })();
   }, []);
 
-  // Automatically initialize notification channels, register device FCM push token for closed-app / lock-screen alerts,
+  // Automatically initialize notification channels, request OS permission cleanly (no double-popup race!),
   // and listen for notification taps (including cold starts when app was closed).
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    initNotificationChannels();
-    requestAlertPermission().then((st) => setNotifPerm(st)).catch(() => {});
+    let mounted = true;
+    (async () => {
+      await initNotificationChannels();
+      const st = await requestAlertPermission().catch(() => 'denied');
+      if (mounted) setNotifPerm(st);
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
     return subscribeNotificationTap((data) => {
       if (data?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(data.date))) {
         setSelectedDate(String(data.date));
@@ -385,10 +397,23 @@ function ScotMobileApp() {
     });
   }, []);
 
+  // Register device FCM + Expo push token once permission is granted, and refresh on foreground resume
   useEffect(() => {
     if (Platform.OS === 'web' || !configLoaded || !alertsEnabled || !portalUrl) return;
-    registerForBackgroundPushAsync({ portalUrl, apiKey, staffName }).catch(() => {});
-  }, [configLoaded, alertsEnabled, portalUrl, apiKey, staffName]);
+    if (notifPerm !== 'granted' && notifPerm !== 'native') return;
+
+    const doRegister = () => {
+      registerForBackgroundPushAsync({ portalUrl, apiKey, staffName }).catch(() => {});
+    };
+    doRegister();
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        doRegister();
+      }
+    });
+    return () => sub?.remove?.();
+  }, [configLoaded, alertsEnabled, notifPerm, portalUrl, apiKey, staffName]);
 
   const handleEnableBrowserAlerts = async () => {
     const perm = await requestAlertPermission();
@@ -906,11 +931,18 @@ function ScotMobileApp() {
     };
   }, [configLoaded, portalUrl, apiKey, reconnectSeq]);
 
-  // Schedule native Android/iOS background OS notifications whenever schedule updates
+  // Schedule native Android/iOS OS AlarmManager alerts (30-min, 3-hr, AND exact start-time Overdue alerts)
+  // and automatically cancel them as soon as a room is marked Ready or equipment is marked Issued!
   useEffect(() => {
     if (!configLoaded) return;
-    syncNativeBackgroundReminders(bookings, equipmentBookings, alertsEnabled);
-  }, [configLoaded, bookings, equipmentBookings, alertsEnabled]);
+    syncNativeBackgroundReminders(
+      bookings,
+      equipmentBookings,
+      alertsEnabled,
+      readyRoomsByDate,
+      readyEqIds
+    );
+  }, [configLoaded, bookings, equipmentBookings, alertsEnabled, readyRoomsByDate, readyEqIds]);
 
   // On-demand past-date archive loader when browsing older dates
   useEffect(() => {
@@ -1077,21 +1109,31 @@ function ScotMobileApp() {
       setAlertsEnabled(false);
       return;
     }
-    await requestAlertPermission();
+    const perm = await requestAlertPermission();
+    setNotifPerm(perm);
     setAlertsEnabled(true);
-    recordAlert('Alerts Turned On', '30-min room & equipment reminders are active.', {
+    recordAlert('Alerts Turned On', '30-min, overdue & closed-app alerts are active.', {
       urgent: false,
       category: 'room',
     });
   };
 
   const handleTestAlert = () => {
-    recordAlert('30-Min Reminder Preview', 'Board Room (Building 1) starts in 30 min — tap Mark as Read!', {
-      targetDate: selectedDate,
-      targetTab: 'rooms',
-      urgent: true,
-      category: 'room',
-    });
+    recordAlert(
+      '30-Min & Lock-Screen Test',
+      Platform.OS !== 'web'
+        ? 'Lock your phone now — a background alert will pop up in 5 seconds!'
+        : 'Board Room (Building 1) starts in 30 min — alerts are active!',
+      {
+        targetDate: selectedDate,
+        targetTab: 'rooms',
+        urgent: true,
+        category: 'room',
+      }
+    );
+    if (Platform.OS !== 'web') {
+      scheduleLockScreenTestAlert(5);
+    }
   };
 
   const todayStr = getTodayStr();

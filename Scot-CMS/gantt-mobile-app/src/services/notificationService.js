@@ -4,6 +4,8 @@
 //  - Web: Browser Notification API + mobile vibration + distinct gentle/urgent Web Audio chimes
 
 import { Platform, Vibration } from 'react-native';
+import { doc, setDoc } from 'firebase/firestore';
+import { db, isFirebaseConfigured } from './firebase';
 
 const ANDROID_CHANNEL_ID = 'scot-alerts';
 const EAS_PROJECT_ID = '49df015f-78c9-4d6f-a967-5455c941f307';
@@ -166,8 +168,9 @@ export const sendLocalNotification = async (title, body, options = {}) => {
   }
 };
 
-// Track already-scheduled native OS notification keys so we never duplicate alerts
-const _scheduledNativeKeys = new Set();
+// Track scheduled native notification ID -> triggerMs so we avoid redundant reschedules
+// while still updating if a booking time changes or cancelling if marked Ready/Issued.
+const _scheduledNativeMeta = new Map();
 
 const parseLocalDateTime = (dateStr, timeStr) => {
   if (typeof dateStr !== 'string' || typeof timeStr !== 'string') return null;
@@ -177,33 +180,66 @@ const parseLocalDateTime = (dateStr, timeStr) => {
   return new Date(y, m - 1, d, hh, mm, 0, 0);
 };
 
+const safeCancelNotification = async (identifier) => {
+  _scheduledNativeMeta.delete(identifier);
+  if (!NotificationsModule || typeof NotificationsModule.cancelScheduledNotificationAsync !== 'function') {
+    return;
+  }
+  try {
+    await NotificationsModule.cancelScheduledNotificationAsync(identifier);
+  } catch {
+    /* ignore */
+  }
+};
+
 /**
- * On native Android/iOS, schedules OS-level background reminders for upcoming bookings
- * within the next 24 hours:
- *  - Every Room Booking: 30 minutes before start time
- *  - Every Equipment Booking: 3 hours before start time AND 30 minutes before start time
+ * On native Android/iOS, schedules OS-level background AlarmManager notifications for the next 48 hours
+ * so alerts appear in the phone notification panel AT THE EXACT TIME even when the app is closed or screen is locked:
+ *  - Every Room Booking (not yet Ready):
+ *      • 30 minutes before start
+ *      • Exact start time (OVERDUE: Key Not Handed Over Yet!)
+ *  - Every Equipment Booking (not yet Issued):
+ *      • 3 hours before start (Prep)
+ *      • 30 minutes before start (Handover)
+ *      • Exact start time (OVERDUE: Equipment Not Issued Yet!)
+ *  - Automatically CANCELS scheduled alarms the moment a room is marked Ready, equipment is Issued, or booking is cancelled.
  */
 export const syncNativeBackgroundReminders = async (
   bookings = [],
   equipmentBookings = [],
-  enabled = true
+  enabled = true,
+  readyRoomsByDate = {},
+  readyEqIds = []
 ) => {
-  if (Platform.OS === 'web' || !NotificationsModule || !enabled) return;
+  if (Platform.OS === 'web' || !NotificationsModule) return;
+
+  if (!enabled) {
+    try {
+      await NotificationsModule.cancelAllScheduledNotificationsAsync?.();
+      _scheduledNativeMeta.clear();
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
 
   await initNotificationChannels();
 
   const nowMs = Date.now();
-  const horizonMs = nowMs + 24 * 60 * 60 * 1000;
+  const horizonMs = nowMs + 48 * 60 * 60 * 1000;
   const dateTriggerType =
     NotificationsModule.SchedulableTriggerInputTypes?.DATE || 'date';
 
-  const scheduleOnce = async (key, triggerMs, title, body, data = {}) => {
-    if (_scheduledNativeKeys.has(key)) return;
-    if (triggerMs <= nowMs + 15000 || triggerMs > horizonMs) return;
-    _scheduledNativeKeys.add(key);
+  const activeDesiredIds = new Set();
+
+  const scheduleOrKeep = async (identifier, triggerMs, title, body, data = {}) => {
+    if (triggerMs <= nowMs + 5000 || triggerMs > horizonMs) return;
+    activeDesiredIds.add(identifier);
+    if (_scheduledNativeMeta.get(identifier) === triggerMs) return;
+    _scheduledNativeMeta.set(identifier, triggerMs);
     try {
       await NotificationsModule.scheduleNotificationAsync({
-        identifier: key,
+        identifier,
         content: {
           title,
           body,
@@ -219,50 +255,131 @@ export const syncNativeBackgroundReminders = async (
         },
       });
     } catch {
-      _scheduledNativeKeys.delete(key);
+      _scheduledNativeMeta.delete(identifier);
     }
   };
 
   for (const b of bookings) {
+    if (!b?.id) continue;
+    const rem30Id = `room-30m-${b.id}`;
+    const overdueId = `room-overdue-${b.id}`;
+    const dayReady = readyRoomsByDate?.[b.date] || [];
+    const isReady = Array.isArray(dayReady) && dayReady.includes(b.id);
+
+    if (isReady) {
+      await safeCancelNotification(rem30Id);
+      await safeCancelNotification(overdueId);
+      continue;
+    }
+
     const startDt = parseLocalDateTime(b.date, b.startTime);
     if (!startDt) continue;
+
     const trigger30m = startDt.getTime() - 30 * 60 * 1000;
-    await scheduleOnce(
-      `room-30m-${b.id}-${b.date}-${b.startTime}`,
+    const triggerOverdue = startDt.getTime();
+
+    await scheduleOrKeep(
+      rem30Id,
       trigger30m,
-      `Room Needed in 30 Min: ${b.room}`,
-      `${b.building || ''} · ${b.startTime}–${b.endTime}. Tap to open & prepare room.`,
+      `🔔 Room Needed in 30 Min: ${b.room}`,
+      `${b.building || 'Campus'} · ${b.startTime}–${b.endTime}. Open room & tap Room Ready.`,
       { type: 'room', bookingId: b.id, date: b.date, tab: 'rooms' }
+    );
+
+    await scheduleOrKeep(
+      overdueId,
+      triggerOverdue,
+      `⚠️ OVERDUE: ${b.room} Key Not Handed Over`,
+      `Class started at ${b.startTime} (${b.building || 'Campus'}). Open room & tap Room Ready now!`,
+      { type: 'room', bookingId: b.id, date: b.date, tab: 'rooms', overdue: '1' }
     );
   }
 
   for (const eq of equipmentBookings) {
-    if (eq.issued) continue;
+    if (!eq?.id) continue;
+    const rem3hId = `eq-3h-${eq.id}`;
+    const rem30Id = `eq-30m-${eq.id}`;
+    const overdueId = `eq-overdue-${eq.id}`;
+    const isIssued = Boolean(eq.issued) || (Array.isArray(readyEqIds) && readyEqIds.includes(eq.id));
+
+    if (isIssued) {
+      await safeCancelNotification(rem3hId);
+      await safeCancelNotification(rem30Id);
+      await safeCancelNotification(overdueId);
+      continue;
+    }
+
     const startDt = parseLocalDateTime(eq.date, eq.startTime);
     if (!startDt) continue;
+
     const trigger3h = startDt.getTime() - 3 * 60 * 60 * 1000;
     const trigger30m = startDt.getTime() - 30 * 60 * 1000;
-    await scheduleOnce(
-      `eq-3h-${eq.id}-${eq.date}-${eq.startTime}`,
+    const triggerOverdue = startDt.getTime();
+
+    await scheduleOrKeep(
+      rem3hId,
       trigger3h,
-      `Equipment Prep (3 Hours): ${eq.itemsSummary || 'Equipment'}`,
+      `🔧 Equipment Prep (3 Hours): ${eq.itemsSummary || 'Equipment'}`,
       `${eq.location || 'Campus'} at ${eq.startTime}. Prepare equipment for handover.`,
       { type: 'equipment', bookingId: eq.id, date: eq.date, tab: 'equipment' }
     );
-    await scheduleOnce(
-      `eq-30m-${eq.id}-${eq.date}-${eq.startTime}`,
+
+    await scheduleOrKeep(
+      rem30Id,
       trigger30m,
-      `Equipment Handover in 30 Min: ${eq.itemsSummary || 'Equipment'}`,
+      `🔔 Equipment Handover in 30 Min: ${eq.itemsSummary || 'Equipment'}`,
       `${eq.location || 'Campus'} (${eq.startTime}–${eq.endTime}). Tap to Mark Issued.`,
       { type: 'equipment', bookingId: eq.id, date: eq.date, tab: 'equipment' }
     );
+
+    await scheduleOrKeep(
+      overdueId,
+      triggerOverdue,
+      `⚠️ OVERDUE Equipment: ${eq.itemsSummary || 'Equipment'}`,
+      `Session started at ${eq.startTime} (${eq.location || 'Campus'}). Deliver & tap Mark Issued now!`,
+      { type: 'equipment', bookingId: eq.id, date: eq.date, tab: 'equipment', overdue: '1' }
+    );
   }
+
+  // Cancel any orphaned alarms from bookings that were cancelled or deleted
+  try {
+    const existing = (await NotificationsModule.getAllScheduledNotificationsAsync?.()) || [];
+    for (const item of existing) {
+      const id = item?.identifier;
+      if (
+        id &&
+        (id.startsWith('room-30m-') ||
+          id.startsWith('room-overdue-') ||
+          id.startsWith('eq-3h-') ||
+          id.startsWith('eq-30m-') ||
+          id.startsWith('eq-overdue-')) &&
+        !activeDesiredIds.has(id)
+      ) {
+        await safeCancelNotification(id);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+};
+
+const simpleTokenDocId = (token) => {
+  const str = String(token || '');
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  return `dev_${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
 };
 
 /**
  * Registers this Android/iOS device for TRUE background / closed-app / lock-screen push notifications.
- * Obtains the native FCM device token (and optional Expo push token) and registers it with
- * POST /api/gantt/push/register so the SCOT server wakes this phone whenever a booking is created or updated.
+ * Obtains BOTH the native FCM device token and the Expo push token, then registers them via:
+ *   1) POST /api/gantt/push/register
+ *   2) Direct Firestore `staff_push_tokens` fallback (so registration succeeds even if backend Admin SDK is unavailable)
  */
 export const registerForBackgroundPushAsync = async ({
   portalUrl = '',
@@ -275,15 +392,20 @@ export const registerForBackgroundPushAsync = async ({
 
   try {
     await initNotificationChannels();
-    const perm = await requestAlertPermission();
-    if (perm !== 'granted') {
+    const { status: existing } = await NotificationsModule.getPermissionsAsync();
+    let finalPerm = existing;
+    if (existing !== 'granted') {
+      const req = await NotificationsModule.requestPermissionsAsync();
+      finalPerm = req?.status || 'denied';
+    }
+    if (finalPerm !== 'granted') {
       return { ok: false, reason: 'permission_denied' };
     }
 
     let fcmToken = '';
     let expoPushToken = '';
 
-    // 1. Native Android FCM / iOS APNs device push token (direct Firebase Admin messaging)
+    // 1. Native Android FCM / iOS APNs device push token
     try {
       const deviceTokenObj = await NotificationsModule.getDevicePushTokenAsync();
       if (deviceTokenObj?.data && typeof deviceTokenObj.data === 'string') {
@@ -293,7 +415,7 @@ export const registerForBackgroundPushAsync = async ({
       console.warn('[Push] Native device token unavailable:', devErr?.message || devErr);
     }
 
-    // 2. Expo Push token fallback
+    // 2. Expo Push token (works via Expo Push Service -> FCM V1)
     try {
       const expoTokenObj = await NotificationsModule.getExpoPushTokenAsync({
         projectId: EAS_PROJECT_ID,
@@ -309,36 +431,101 @@ export const registerForBackgroundPushAsync = async ({
       return { ok: false, reason: 'token_unavailable' };
     }
 
+    const cleanStaff = String(staffName || 'Campus Staff').trim().slice(0, 60);
+    const updatedAt = new Date().toISOString();
+    let apiRegistered = false;
+    let firestoreSaved = false;
+
+    // A) Register with backend API
     const base = String(portalUrl || '').trim().replace(/\/+$/, '');
-    if (!base) {
-      return { ok: false, fcmToken, expoPushToken, reason: 'missing_portal_url' };
+    if (base) {
+      try {
+        const headers = {
+          'Content-Type': 'application/json',
+          'x-scot-app': 'scot-live-schedule',
+          ...(apiKey ? { 'x-api-key': String(apiKey).trim() } : {}),
+        };
+        const res = await fetch(`${base}/api/gantt/push/register`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            fcmToken,
+            expoPushToken,
+            platform: Platform.OS,
+            staffName: cleanStaff,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        apiRegistered = Boolean(res.ok && data.ok && data.persisted !== false);
+      } catch (err) {
+        console.warn('[Push] API registration fallback:', err?.message || err);
+      }
     }
 
-    const headers = {
-      'Content-Type': 'application/json',
-      'x-scot-app': 'scot-live-schedule',
-      ...(apiKey ? { 'x-api-key': String(apiKey).trim() } : {}),
-    };
-    const res = await fetch(`${base}/api/gantt/push/register`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        fcmToken,
-        expoPushToken,
-        platform: Platform.OS,
-        staffName: String(staffName || 'Campus Staff').trim().slice(0, 60),
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
+    // B) Direct Firestore write backup so token is guaranteed stored in `staff_push_tokens`
+    if (isFirebaseConfigured && db) {
+      try {
+        const docId = simpleTokenDocId(fcmToken || expoPushToken);
+        await setDoc(
+          doc(db, 'staff_push_tokens', docId),
+          {
+            ...(fcmToken ? { fcmToken } : {}),
+            ...(expoPushToken ? { expoPushToken } : {}),
+            platform: Platform.OS,
+            staffName: cleanStaff,
+            active: true,
+            updatedAt,
+          },
+          { merge: true }
+        );
+        firestoreSaved = true;
+      } catch (fsErr) {
+        console.warn('[Push] Direct Firestore token save skipped:', fsErr?.message || fsErr);
+      }
+    }
+
     return {
-      ok: Boolean(res.ok && data.ok),
+      ok: apiRegistered || firestoreSaved,
       fcmToken,
       expoPushToken,
-      reason: res.ok ? 'registered' : data.error || `http_${res.status}`,
+      hasFcmToken: Boolean(fcmToken),
+      hasExpoToken: Boolean(expoPushToken),
+      reason: apiRegistered || firestoreSaved ? 'registered' : 'save_failed',
     };
   } catch (err) {
     console.warn('[Push] Registration failed:', err?.message || err);
     return { ok: false, reason: err?.message || 'registration_error' };
+  }
+};
+
+/**
+ * Triggers a delayed local OS alarm (5s) + optional remote push test so staff can lock their phone
+ * and verify closed-app / lock-screen notification delivery immediately.
+ */
+export const scheduleLockScreenTestAlert = async (delaySeconds = 5) => {
+  if (Platform.OS === 'web' || !NotificationsModule) return false;
+  try {
+    await initNotificationChannels();
+    const dateTriggerType =
+      NotificationsModule.SchedulableTriggerInputTypes?.DATE || 'date';
+    await NotificationsModule.scheduleNotificationAsync({
+      identifier: 'scot-lockscreen-test',
+      content: {
+        title: '🔔 SCOT Lock-Screen Alert Test',
+        body: 'Background & overdue notifications are active on your phone!',
+        sound: true,
+        priority: 'max',
+        ...(Platform.OS === 'android' ? { channelId: ANDROID_CHANNEL_ID } : {}),
+      },
+      trigger: {
+        type: dateTriggerType,
+        date: new Date(Date.now() + delaySeconds * 1000),
+        ...(Platform.OS === 'android' ? { channelId: ANDROID_CHANNEL_ID } : {}),
+      },
+    });
+    return true;
+  } catch {
+    return false;
   }
 };
 
