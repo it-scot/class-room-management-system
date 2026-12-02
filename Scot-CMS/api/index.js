@@ -1594,34 +1594,59 @@ app.post('/api/gantt/overdue-warning', requireMobileAppOrApiKey, async (req, res
   }
 });
 
-// Server-Side Sweep: Checks all today's active bookings (Asia/Colombo) that started without Mark-as-Read / Key Handover / Issue
+const parseHHMMToMinutes = (hhmm) => {
+  if (typeof hhmm !== 'string' || !hhmm.includes(':')) return null;
+  const [h, m] = hhmm.trim().split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  return h * 60 + m;
+};
+
+// Server-Side Sweep: Checks all today's active bookings (Asia/Colombo) whose start time has passed
+// without Room Ready / Equipment Issued confirmation, and sends the Overdue Warning Email + FCM Push
+// automatically even when zero phones are open or screens are off!
 const sweepOverdueBookingsNow = async () => {
-  if (!hasFirebaseAdmin()) return { checked: 0, warned: 0 };
+  if (!hasFirebaseAdmin()) return { checked: 0, overdueFound: 0, warned: 0 };
   const slNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
   const todayColombo = slNow.toISOString().slice(0, 10);
-  const hh = String(slNow.getUTCHours()).padStart(2, '0');
-  const mm = String(slNow.getUTCMinutes()).padStart(2, '0');
+  const hhNum = slNow.getUTCHours();
+  const mmNum = slNow.getUTCMinutes();
+  const hh = String(hhNum).padStart(2, '0');
+  const mm = String(mmNum).padStart(2, '0');
   const nowHHMM = `${hh}:${mm}`;
+  const nowMin = hhNum * 60 + mmNum;
 
   const [todayRooms, todayEq] = await Promise.all([
     fetchActiveRoomBookings(todayColombo),
     fetchActiveEquipmentBookings(todayColombo),
   ]);
 
+  let overdueFound = 0;
   let warned = 0;
   for (const r of todayRooms) {
-    if (r.startTime && r.endTime && nowHHMM >= r.startTime && nowHHMM < r.endTime) {
+    const startMin = parseHHMMToMinutes(r.startTime);
+    const endMin = parseHHMMToMinutes(r.endTime);
+    if (startMin !== null && nowMin >= startMin && (endMin === null || nowMin <= endMin + 120)) {
+      overdueFound++;
       const res = await sendOverdueWarningIfNeeded(r, 'room');
       if (res.sent) warned++;
     }
   }
   for (const eq of todayEq) {
-    if (!eq.issued && eq.startTime && eq.endTime && nowHHMM >= eq.startTime && nowHHMM < eq.endTime) {
+    const startMin = parseHHMMToMinutes(eq.startTime);
+    const endMin = parseHHMMToMinutes(eq.endTime);
+    if (!eq.issued && startMin !== null && nowMin >= startMin && (endMin === null || nowMin <= endMin + 120)) {
+      overdueFound++;
       const res = await sendOverdueWarningIfNeeded(eq, 'equipment');
       if (res.sent) warned++;
     }
   }
-  return { date: todayColombo, time: nowHHMM, checked: todayRooms.length + todayEq.length, warned };
+  return {
+    date: todayColombo,
+    time: nowHHMM,
+    checked: todayRooms.length + todayEq.length,
+    overdueFound,
+    warned,
+  };
 };
 
 // Cron-callable endpoint (can be pinged every 5 mins by Vercel Cron / cron-job.org even when zero phones are open!)

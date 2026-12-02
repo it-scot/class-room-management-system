@@ -1,0 +1,24 @@
+name: Overdue Booking Email & Push Alerts
+
+on:
+  schedule:
+    # Runs every 5 minutes during campus hours: 01:00–16:55 UTC = 06:30 AM – 10:25 PM Sri Lanka Time (UTC+5:30)
+    - cron: '*/5 1-16 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: scot-overdue-alerts-cron
+  cancel-in-progress: true
+
+jobs:
+  check-overdue-bookings:
+    name: Trigger Server-Side Overdue Email & Push Sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Run /api/cron/overdue-alerts on Vercel
+        run: |
+          RESPONSE=$(curl -sS --fail-with-body --max-time 30 --retry 2 --retry-delay 3 \
+            "https://class-room-management-system.vercel.app/api/cron/overdue-alerts")
+          echo "Overdue sweep result: $RESPONSE"
