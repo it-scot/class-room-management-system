@@ -302,6 +302,236 @@ export const findRoomEquipmentOverlaps = (locationOption, selectedItems = []) =>
   return overlaps;
 };
 
+const timeToMin = (hhmm) => {
+  if (!hhmm || typeof hhmm !== 'string' || !hhmm.includes(':')) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  return h * 60 + m;
+};
+
+const minToTime = (mins) => {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+};
+
+const doTimesOverlap = (s1, e1, s2, e2) => {
+  const a1 = timeToMin(s1);
+  const b1 = timeToMin(e1);
+  const a2 = timeToMin(s2);
+  const b2 = timeToMin(e2);
+  if (a1 === null || b1 === null || a2 === null || b2 === null) return true;
+  return a1 < b2 && b1 > a2;
+};
+
+const normalizeBuildingShort = (b) =>
+  String(b || '').replace(/\s*\(.+\)/, '').trim().toLowerCase();
+
+/**
+ * Compute free 08:00–18:00 time windows for a room on a date given its active bookings.
+ */
+const computeFreeTimeSlots = (roomDayBookings = [], dayStart = '08:00', dayEnd = '18:00') => {
+  const startMin = timeToMin(dayStart);
+  const endMin = timeToMin(dayEnd);
+  const busy = (roomDayBookings || [])
+    .map((b) => [timeToMin(b.startTime), timeToMin(b.endTime)])
+    .filter(([s, e]) => s !== null && e !== null && e > s)
+    .map(([s, e]) => [Math.max(startMin, s), Math.min(endMin, e)])
+    .filter(([s, e]) => e > s)
+    .sort((a, b) => a[0] - b[0]);
+
+  // Merge overlapping/adjacent busy intervals
+  const merged = [];
+  busy.forEach(([s, e]) => {
+    if (!merged.length || s > merged[merged.length - 1][1]) {
+      merged.push([s, e]);
+    } else {
+      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], e);
+    }
+  });
+
+  const free = [];
+  let cursor = startMin;
+  merged.forEach(([s, e]) => {
+    if (s - cursor >= 30) {
+      free.push(`${minToTime(cursor)} – ${minToTime(s)}`);
+    }
+    cursor = Math.max(cursor, e);
+  });
+  if (endMin - cursor >= 30) {
+    free.push(`${minToTime(cursor)} – ${minToTime(endMin)}`);
+  }
+  return free;
+};
+
+/**
+ * Find all campus rooms that ALREADY HAVE one or more of the user's selected equipment built in,
+ * along with their real-time availability & free time slots on `date`.
+ */
+export const findAvailableEquippedRooms = ({
+  selectedItems = [],
+  date = '',
+  startTime = '',
+  endTime = '',
+  roomBookings = [],
+  excludeVenueOption = '',
+} = {}) => {
+  if (!Array.isArray(selectedItems) || selectedItems.length === 0 || !date) {
+    return [];
+  }
+
+  const excludedVenue = parseVenueRoom(excludeVenueOption);
+  const activeDayRoomBookings = (roomBookings || []).filter(
+    (b) =>
+      b &&
+      b.date === date &&
+      b.status !== BOOKING_STATUS.CANCELLED &&
+      b.status !== BOOKING_STATUS.REJECTED
+  );
+
+  const suggestions = [];
+
+  Object.entries(BUILDINGS).forEach(([buildingFull, roomList]) => {
+    const bShort = buildingFull.replace(/\s*\(.+\)/, '').trim();
+    const bNorm = bShort.toLowerCase();
+
+    roomList.forEach((room) => {
+      if (
+        excludedVenue &&
+        excludedVenue.room.toLowerCase() === room.toLowerCase() &&
+        excludedVenue.buildingShort.toLowerCase() === bNorm
+      ) {
+        return;
+      }
+
+      const venueLabel = `${bShort} - ${room}`;
+      const matchedItems = findRoomEquipmentOverlaps(venueLabel, selectedItems);
+      if (matchedItems.length === 0) return;
+
+      const roomDayBookings = activeDayRoomBookings.filter(
+        (b) =>
+          normalizeBuildingShort(b.building) === bNorm &&
+          String(b.room || '').trim().toLowerCase() === room.toLowerCase()
+      );
+
+      const freeSlots = computeFreeTimeSlots(roomDayBookings);
+      if (freeSlots.length === 0) return; // Fully booked all day
+
+      const hasRequestedWindow = Boolean(startTime && endTime && endTime > startTime);
+      const isFreeForRequestedSlot = hasRequestedWindow
+        ? !roomDayBookings.some((b) => doTimesOverlap(startTime, endTime, b.startTime, b.endTime))
+        : true;
+
+      const details = getRoomDetails(buildingFull, room);
+      suggestions.push({
+        building: buildingFull,
+        buildingShort: bShort,
+        room,
+        venueLabel,
+        capacity: details?.capacity || 24,
+        maxCapacity: details?.maxCapacity || details?.capacity || 24,
+        expandable: Boolean(details?.expandable),
+        matchedItems,
+        matchedSummary: matchedItems.map((m) => `${m.itemName} (${m.builtInLabel})`).join(', '),
+        isFreeForRequestedSlot,
+        freeSlots,
+      });
+    });
+  });
+
+  // Sort: rooms free during the exact requested time slot FIRST, then most matched equipment
+  return suggestions.sort((a, b) => {
+    if (a.isFreeForRequestedSlot !== b.isFreeForRequestedSlot) {
+      return a.isFreeForRequestedSlot ? -1 : 1;
+    }
+    if (b.matchedItems.length !== a.matchedItems.length) {
+      return b.matchedItems.length - a.matchedItems.length;
+    }
+    return a.venueLabel.localeCompare(b.venueLabel);
+  });
+};
+
+/**
+ * Prevent overlapping equipment bookings by date, time, item stock, and venue
+ * (matching room booking overlap prevention logic).
+ * Returns an array of clear human-readable conflict messages.
+ */
+export const findEquipmentTimeOverlaps = ({
+  items = [],
+  date = '',
+  startTime = '',
+  endTime = '',
+  location = '',
+  existingBookings = [],
+  catalogItems = [],
+  ignoreBookingId = null,
+} = {}) => {
+  if (!date || !startTime || !endTime || endTime <= startTime || !Array.isArray(items) || items.length === 0) {
+    return [];
+  }
+
+  const activeOverlapping = (existingBookings || []).filter((b) => {
+    if (!b || b.date !== date) return false;
+    if (ignoreBookingId && b.id === ignoreBookingId) return false;
+    if (b.status === BOOKING_STATUS.CANCELLED || b.status === BOOKING_STATUS.REJECTED) return false;
+    return doTimesOverlap(startTime, endTime, b.startTime, b.endTime);
+  });
+
+  if (activeOverlapping.length === 0) return [];
+
+  const normLoc = String(location || '').trim().toLowerCase();
+  const conflicts = [];
+
+  items.forEach((sel) => {
+    const reqQty = Math.max(1, Number(sel.quantity || 1));
+    const selId = String(sel.id || '').toLowerCase();
+    const selName = String(sel.name || '').toLowerCase();
+
+    const catalogMatch = (catalogItems || []).find(
+      (c) =>
+        (selId && String(c.id || '').toLowerCase() === selId) ||
+        (selName && String(c.name || '').toLowerCase() === selName)
+    );
+    const totalStock = Math.max(1, Number(catalogMatch?.maxQuantity ?? catalogMatch?.totalQty ?? 1));
+
+    let overlappingUsed = 0;
+    const conflictingSlots = [];
+    let sameVenueConflict = null;
+
+    activeOverlapping.forEach((b) => {
+      const matchedLine = (b.items || []).find(
+        (it) =>
+          (selId && String(it.id || '').toLowerCase() === selId) ||
+          (selName && String(it.name || '').toLowerCase() === selName)
+      );
+      if (!matchedLine) return;
+
+      const qty = Math.max(1, Number(matchedLine.quantity || 1));
+      overlappingUsed += qty;
+      const slotDesc = `${b.startTime || '?'}–${b.endTime || '?'}${b.location ? ` (${b.location})` : ''}`;
+      conflictingSlots.push(slotDesc);
+
+      if (normLoc && String(b.location || '').trim().toLowerCase() === normLoc) {
+        sameVenueConflict = slotDesc;
+      }
+    });
+
+    const remainingInSlot = Math.max(0, totalStock - overlappingUsed);
+
+    if (overlappingUsed + reqQty > totalStock) {
+      conflicts.push(
+        `${sel.name}: Time slot overlap (${startTime}–${endTime}) — only ${remainingInSlot} of ${totalStock} unit${totalStock === 1 ? '' : 's'} available. Conflicting booking: ${conflictingSlots.join(', ')}.`
+      );
+    } else if (sameVenueConflict) {
+      conflicts.push(
+        `${sel.name}: Already booked for ${location} during an overlapping time (${sameVenueConflict}). Please choose a different time slot or venue.`
+      );
+    }
+  });
+
+  return conflicts;
+};
+
 export const DEPARTMENTS = [
   'Admin Department',
   'HR Department',

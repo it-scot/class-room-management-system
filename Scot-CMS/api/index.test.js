@@ -243,6 +243,49 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(sendMailMock.mock.calls[1][0].to).toContain('krishan@scot.lk');
     });
 
+    it('POST /api/equipment-bookings/new sends dedicated Supervisor Alert listing available equipped rooms & time frames when skipped', async () => {
+      sendMailMock.mockClear();
+      const future = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const res = await request(app)
+        .post('/api/equipment-bookings/new')
+        .send({
+          id: 'eq_sup_alert_1',
+          userEmail: 'requester@scot.lk',
+          userName: 'Kasun Perera',
+          bookForEmails: ['kasun@scot.lk'],
+          supervisorEmail: 'duminda@scot.lk',
+          items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
+          location: 'Building 2 - Library',
+          department: 'Admin Department',
+          reason: 'Lecture Conduction',
+          skippedAvailableRoomsReason: 'Need library tables for group work',
+          skippedAvailableRooms: [
+            {
+              room: 'Classroom 101',
+              building: 'Building 1',
+              matchedEquipment: 'Projector (Projector 1)',
+              freeForRequestedSlot: true,
+              freeSlots: ['08:00 – 12:00', '14:00 – 18:00'],
+            },
+          ],
+          date: future,
+          startTime: '09:00',
+          endTime: '11:00',
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      // 3 emails: (1) requester/bookFor/supervisor calendar invite, (2) equipment team alert, (3) dedicated supervisor notice
+      expect(sendMailMock).toHaveBeenCalledTimes(3);
+      const supervisorMail = sendMailMock.mock.calls[2][0];
+      expect(supervisorMail.to).toBe('duminda@scot.lk');
+      expect(supervisorMail.subject).toContain('Supervisor Notice');
+      expect(supervisorMail.html).toContain('Classroom 101');
+      expect(supervisorMail.html).toContain('Projector (Projector 1)');
+      expect(supervisorMail.html).toContain('08:00 – 12:00');
+      expect(supervisorMail.html).toContain('Need library tables for group work');
+    });
+
     it('POST /api/equipment-bookings/status notifies creator, Book For, Supervisor, and all equipment alert recipients', async () => {
       sendMailMock.mockClear();
       const res = await request(app)

@@ -368,6 +368,7 @@ const newBookingHtml = (b) => {
     <div class="field"><div class="lbl">Supervisor</div><div class="val">${escapeHtml(b.supervisorEmail || '—')}</div></div>
     <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(b.reason || '—')}</div></div>
     ${b.duplicateEquipmentNote ? `<div class="field"><div class="lbl">Extra Equipment Justification</div><div class="val" style="color:#fb923c">${escapeHtml(b.duplicateEquipmentNote)}</div></div>` : ''}
+    ${b.skippedAvailableRoomsReason ? `<div class="field"><div class="lbl">Reason for Skipping Available Equipped Rooms</div><div class="val" style="color:#f87171">${escapeHtml(b.skippedAvailableRoomsReason)}</div></div>` : ''}
     ${b.specialRequirement ? `<div class="field"><div class="lbl">Special Requirement</div><div class="val" style="color:#fbbf24">${escapeHtml(b.specialRequirement)}</div></div>` : ''}
     <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(b.id)}</div></div>
   `, 'Room Booking Confirmation');
@@ -395,6 +396,7 @@ const statusUpdateHtml = (b) => {
     <hr class="divider"/>
     <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(b.reason || '—')}</div></div>
     ${b.duplicateEquipmentNote ? `<div class="field"><div class="lbl">Extra Equipment Justification</div><div class="val" style="color:#fb923c">${escapeHtml(b.duplicateEquipmentNote)}</div></div>` : ''}
+    ${b.skippedAvailableRoomsReason ? `<div class="field"><div class="lbl">Reason for Skipping Available Equipped Rooms</div><div class="val" style="color:#f87171">${escapeHtml(b.skippedAvailableRoomsReason)}</div></div>` : ''}
     ${b.specialRequirement ? `<div class="field"><div class="lbl">Special Requirement</div><div class="val" style="color:#fbbf24">${escapeHtml(b.specialRequirement)}</div></div>` : ''}
     ${b.adminReason ? `<div class="field"><div class="lbl">Note / Reason</div><div class="val" style="color:#f87171">${escapeHtml(b.adminReason)}</div></div>` : ''}
     <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(b.id)}</div></div>
@@ -423,10 +425,77 @@ const equipmentBookingHtml = (b, heading = 'Equipment Booking Confirmed') => {
     <div class="field"><div class="lbl">Supervisor</div><div class="val">${escapeHtml(b.supervisorEmail || '—')}</div></div>
     <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(b.reason || '—')}</div></div>
     ${b.duplicateEquipmentNote ? `<div class="field"><div class="lbl">Extra Equipment Justification</div><div class="val" style="color:#fb923c">${escapeHtml(b.duplicateEquipmentNote)}</div></div>` : ''}
+    ${b.skippedAvailableRoomsReason ? `<div class="field"><div class="lbl">Reason for Skipping Available Equipped Rooms</div><div class="val" style="color:#f87171">${escapeHtml(b.skippedAvailableRoomsReason)}</div></div>` : ''}
     ${b.specialRequirement ? `<div class="field"><div class="lbl">Special Requirement</div><div class="val" style="color:#fbbf24">${escapeHtml(b.specialRequirement)}</div></div>` : ''}
     ${b.adminReason ? `<div class="field"><div class="lbl">Admin Note</div><div class="val" style="color:#f87171">${escapeHtml(b.adminReason)}</div></div>` : ''}
     <div class="field"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(b.id)}</div></div>
   `, 'Equipment Booking Notification');
+};
+
+const supervisorEquippedRoomsAlertHtml = (b) => {
+  const itemsText = Array.isArray(b.items)
+    ? b.items.map(i => `${i.name} (x${i.quantity || 1})`).join(', ')
+    : (b.itemsSummary || 'Equipment');
+  const bookForStr = b.bookedFor || (Array.isArray(b.bookForEmails) ? b.bookForEmails.join(', ') : '') || b.userEmail;
+  const rooms = Array.isArray(b.skippedAvailableRooms) ? b.skippedAvailableRooms : [];
+
+  const rowsHtml = rooms
+    .map((r) => {
+      const slotsStr = Array.isArray(r.freeSlots) ? r.freeSlots.join(', ') : String(r.freeSlots || '—');
+      const slotBadge = r.freeForRequestedSlot
+        ? `<span class="badge Approved">Free during ${escapeHtml(b.startTime)}–${escapeHtml(b.endTime)} ✓</span>`
+        : `<span class="badge Pending">Other slots free</span>`;
+      return `
+        <tr>
+          <td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);color:#f8fafc;font-weight:600">${escapeHtml(r.room)}<br/><span style="font-size:11px;color:#94a3b8;font-weight:400">${escapeHtml(r.building || '')}</span></td>
+          <td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);color:#c4b5fd">${escapeHtml(r.matchedEquipment || '—')}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08)">${slotBadge}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.08);color:#6ee7b7;font-size:12px">${escapeHtml(slotsStr)}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  return base(`
+    <div style="background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.45);border-radius:12px;padding:16px;margin-bottom:22px">
+      <h2 style="color:#fde68a;margin:0 0 6px 0;font-size:18px">⚠️ Supervisor Notice: Equipment Booked While Equipped Rooms Were Available</h2>
+      <p style="color:#fef3c7;font-size:13.5px;margin:0;line-height:1.5">
+        <strong>${escapeHtml(b.userName || b.userEmail)}</strong> booked portable equipment instead of selecting an available campus classroom that already has this equipment built in.
+      </p>
+    </div>
+
+    <div class="grid">
+      <div class="field"><div class="lbl">Requested Equipment</div><div class="val">${escapeHtml(itemsText)}</div></div>
+      <div class="field"><div class="lbl">Chosen Venue</div><div class="val">${escapeHtml(b.location || '—')}</div></div>
+      <div class="field"><div class="lbl">Date</div><div class="val">${escapeHtml(b.date)}</div></div>
+      <div class="field"><div class="lbl">Requested Time</div><div class="val">${escapeHtml(b.startTime)} – ${escapeHtml(b.endTime)}</div></div>
+      <div class="field"><div class="lbl">Booked By / For</div><div class="val">${escapeHtml(bookForStr)}</div></div>
+      <div class="field"><div class="lbl">Department</div><div class="val">${escapeHtml(b.department || '—')}</div></div>
+    </div>
+
+    <div class="field" style="background:rgba(239,68,68,0.12);border:1px solid rgba(248,113,113,0.35);border-radius:10px;padding:12px;margin-top:8px">
+      <div class="lbl" style="color:#fca5a5">User&apos;s Stated Reason for Not Taking an Available Equipped Room</div>
+      <div class="val" style="color:#fee2e2;margin-top:4px">${escapeHtml(b.skippedAvailableRoomsReason || 'Not provided')}</div>
+    </div>
+
+    <hr class="divider"/>
+
+    <h3 style="color:#e2e8f0;font-size:15px;margin:0 0 12px 0">🏫 Available Equipped Rooms at Time of Booking (${escapeHtml(b.date)})</h3>
+    <table style="width:100%;border-collapse:collapse;background:#0f172a;border-radius:10px;overflow:hidden;font-size:12.5px">
+      <thead>
+        <tr style="background:rgba(99,102,241,0.2);text-align:left">
+          <th style="padding:9px 10px;color:#cbd5e1;font-size:11px;text-transform:uppercase">Room</th>
+          <th style="padding:9px 10px;color:#cbd5e1;font-size:11px;text-transform:uppercase">Built-In Equipment</th>
+          <th style="padding:9px 10px;color:#cbd5e1;font-size:11px;text-transform:uppercase">Slot Status</th>
+          <th style="padding:9px 10px;color:#cbd5e1;font-size:11px;text-transform:uppercase">Available Time Frames</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+      </tbody>
+    </table>
+    <div class="field" style="margin-top:16px"><div class="lbl">Booking ID</div><div class="val" style="font-family:monospace;font-size:12px;color:#64748b">${escapeHtml(b.id)}</div></div>
+  `, 'Supervisor Resource Optimization Notice');
 };
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
@@ -2046,7 +2115,7 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Equipment must be booked at least 3 days in advance.' });
     }
 
-    // Validate same-day equipment stock availability when Firebase Admin is configured
+    // Validate equipment time-slot overlap & stock availability when Firebase Admin is configured
     if (hasFirebaseAdmin()) {
       try {
         const db = getFirestore();
@@ -2069,10 +2138,18 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
 
         const bookedById = new Map();
         const bookedByName = new Map();
+        const venueOverlapConflicts = [];
+        const normLoc = String(booking.location || '').trim().toLowerCase();
+
         dayBookingsSnap.docs.forEach((doc) => {
           if (doc.id === booking.id) return;
           const d = doc.data() || {};
           if (d.status === 'Rejected' || d.status === 'Cancelled') return;
+          // Only count overlapping time slots (same logic as room booking overlap check)
+          if (d.startTime && d.endTime && !timesOverlap(booking.startTime, booking.endTime, d.startTime, d.endTime)) {
+            return;
+          }
+          const sameVenue = normLoc && String(d.location || '').trim().toLowerCase() === normLoc;
           (Array.isArray(d.items) ? d.items : []).forEach((it) => {
             const q = Number(it.quantity || 1);
             if (it.id) bookedById.set(it.id, (bookedById.get(it.id) || 0) + q);
@@ -2080,8 +2157,27 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
               const key = String(it.name).toLowerCase();
               bookedByName.set(key, (bookedByName.get(key) || 0) + q);
             }
+            if (sameVenue) {
+              const matchedReq = booking.items.find(
+                (reqItem) =>
+                  (reqItem.id && it.id && String(reqItem.id).toLowerCase() === String(it.id).toLowerCase()) ||
+                  (reqItem.name && it.name && String(reqItem.name).toLowerCase() === String(it.name).toLowerCase())
+              );
+              if (matchedReq) {
+                venueOverlapConflicts.push(
+                  `${matchedReq.name} is already booked at ${booking.location} during ${d.startTime}–${d.endTime} on ${booking.date}.`
+                );
+              }
+            }
           });
         });
+
+        if (venueOverlapConflicts.length > 0) {
+          return res.status(409).json({
+            ok: false,
+            error: venueOverlapConflicts[0],
+          });
+        }
 
         for (const item of booking.items) {
           const reqQty = Number(item.quantity || 1);
@@ -2097,7 +2193,7 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
             if (alreadyUsed + reqQty > stock) {
               return res.status(409).json({
                 ok: false,
-                error: `${item.name || 'Equipment'} exceeds available daily stock (${stock}) on ${booking.date}.`,
+                error: `${item.name || 'Equipment'} has an overlapping booking during ${booking.startTime}–${booking.endTime} on ${booking.date} (${Math.max(0, stock - alreadyUsed)} of ${stock} units available).`,
               });
             }
           }
@@ -2186,6 +2282,23 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
             subject: `[${APP_TAG} Alert] Equipment Booked: ${itemsText} (${booking.date} ${booking.startTime}–${booking.endTime})`,
             html:    equipmentBookingHtml(booking, 'New Equipment Booking Alert'),
           }).then(() => console.log('[EQUIPMENT ALERT SENT] →', equipmentAlerts.join(', ')))
+        );
+      }
+
+      // Dedicated Supervisor Escalation Email when user skipped available equipped rooms
+      const supervisorEmailClean = String(booking.supervisorEmail || '').trim().toLowerCase();
+      if (
+        supervisorEmailClean &&
+        Array.isArray(booking.skippedAvailableRooms) &&
+        booking.skippedAvailableRooms.length > 0
+      ) {
+        mailTasks.push(
+          transporter.sendMail({
+            from:    `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
+            to:      supervisorEmailClean,
+            subject: `[${APP_TAG}] ⚠️ Supervisor Notice: Equipment Booked While Equipped Rooms Were Available (${itemsText} · ${booking.date})`,
+            html:    supervisorEquippedRoomsAlertHtml(booking),
+          }).then(() => console.log('[SUPERVISOR EQUIPPED ROOMS ALERT SENT] →', supervisorEmailClean))
         );
       }
 

@@ -3,6 +3,7 @@
 // real-time equipment booking summary, and clean equipment bookings list.
 
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import toast from 'react-hot-toast';
@@ -18,6 +19,9 @@ import {
   SparklesIcon,
   BoltIcon,
   ExclamationTriangleIcon,
+  BuildingOffice2Icon,
+  CheckCircleIcon,
+  ArrowRightIcon,
 } from '@heroicons/react/24/outline';
 import { getEquipmentVisual, EquipmentChip } from '../components/booking/EquipmentIcons';
 
@@ -31,6 +35,8 @@ import {
   BOOKING_STATUS,
   parseVenueRoom,
   findRoomEquipmentOverlaps,
+  findAvailableEquippedRooms,
+  findEquipmentTimeOverlaps,
 } from '../utils/constants';
 import {
   getMinEquipmentBookingDate,
@@ -39,6 +45,7 @@ import {
 } from '../utils/dateHelpers';
 import { validateDomain, validateEquipmentBooking } from '../utils/validators';
 import { useAuth } from '../store/AuthContext';
+import { useAllBookings } from '../hooks/useBookings';
 import { useAllEquipmentBookings } from '../hooks/useEquipmentBookings';
 import { useEquipmentCatalog } from '../hooks/useEquipmentCatalog';
 import {
@@ -70,9 +77,11 @@ const toDateInputStr = (dateObj) => {
 
 const BookEquipmentPage = () => {
   const { user, isAdmin } = useAuth();
+  const navigate = useNavigate();
   const canSeeAll = isAdmin || sessionStorage.getItem('scot_admin_auth') === 'true';
 
   const { bookings: allBookings, loading: bookingsLoading } = useAllEquipmentBookings();
+  const { bookings: allRoomBookings } = useAllBookings();
   const { items: catalogItems } = useEquipmentCatalog();
 
   const [activeTab, setActiveTab] = useState('book'); // 'book' | 'list'
@@ -90,6 +99,9 @@ const BookEquipmentPage = () => {
   const [cancelling, setCancelling] = useState(false);
   const [duplicateModalOpen, setDuplicateModalOpen] = useState(false);
   const [duplicateModalError, setDuplicateModalError] = useState('');
+  const [roomSuggestionModalOpen, setRoomSuggestionModalOpen] = useState(false);
+  const [roomSuggestionError, setRoomSuggestionError] = useState('');
+  const [roomSuggestionAckKey, setRoomSuggestionAckKey] = useState('');
 
   const minEqDate = useMemo(() => getMinEquipmentBookingDate(), []);
   const minEqDateStr = useMemo(() => toDateInputStr(minEqDate), [minEqDate]);
@@ -116,6 +128,7 @@ const BookEquipmentPage = () => {
     customLocation: '',
     location: '',
     duplicateItemReasons: {},
+    availableRoomsOverrideReason: '',
     department: '',
     reasonCategory: '',
     customReason: '',
@@ -138,6 +151,74 @@ const BookEquipmentPage = () => {
     () => findRoomEquipmentOverlaps(formData.locationOption, formData.items),
     [formData.locationOption, formData.items]
   );
+
+  // Strict time-slot overlap check for selected equipment (date + time + stock + venue)
+  const equipmentTimeOverlaps = useMemo(
+    () =>
+      findEquipmentTimeOverlaps({
+        items: formData.items,
+        date: formData.date,
+        startTime: formData.startTime,
+        endTime: formData.endTime,
+        location: formData.location,
+        existingBookings: allBookings,
+        catalogItems,
+      }),
+    [formData.items, formData.date, formData.startTime, formData.endTime, formData.location, allBookings, catalogItems]
+  );
+
+  // Smart Room Suggestion: campus rooms that ALREADY have the requested equipment built-in and are available on this date
+  const availableEquippedRooms = useMemo(
+    () =>
+      findAvailableEquippedRooms({
+        selectedItems: formData.items,
+        date: formData.date,
+        startTime: formData.startTime,
+        endTime: formData.endTime,
+        roomBookings: allRoomBookings,
+        excludeVenueOption: formData.locationOption,
+      }),
+    [formData.items, formData.date, formData.startTime, formData.endTime, allRoomBookings, formData.locationOption]
+  );
+
+  const freeSlotEquippedRooms = useMemo(
+    () => availableEquippedRooms.filter((r) => r.isFreeForRequestedSlot),
+    [availableEquippedRooms]
+  );
+
+  const suggestionSignature = `${formData.date}|${formData.startTime}|${formData.endTime}|${formData.locationOption}|${formData.items
+    .map((i) => i.id || i.name)
+    .sort()
+    .join(',')}`;
+
+  const needsRoomSuggestionDecision =
+    availableEquippedRooms.length > 0 && roomEquipmentOverlaps.length === 0;
+
+  const handleBookSuggestedRoom = (suggestion) => {
+    const params = new URLSearchParams();
+    params.set('building', suggestion.building);
+    params.set('room', suggestion.room);
+    if (formData.date) params.set('date', formData.date);
+    if (formData.startTime) params.set('start', formData.startTime);
+    if (formData.endTime) params.set('end', formData.endTime);
+    setRoomSuggestionModalOpen(false);
+    toast.success(`Opening Book Room for ${suggestion.buildingShort} - ${suggestion.room}…`);
+    navigate(`/book?${params.toString()}`);
+  };
+
+  const handleConfirmRoomSuggestionOverride = () => {
+    const reasonText = (formData.availableRoomsOverrideReason || '').trim();
+    if (reasonText.length < 3) {
+      setRoomSuggestionError(
+        'Please explain why you cannot use one of the available equipped rooms above (at least 3 characters).'
+      );
+      return;
+    }
+    setRoomSuggestionError('');
+    clearErr('availableRoomsOverrideReason');
+    setRoomSuggestionAckKey(suggestionSignature);
+    setRoomSuggestionModalOpen(false);
+  };
 
   const updateDuplicateReason = (itemId, value) => {
     setFormData((prev) => ({
@@ -422,12 +503,30 @@ const BookEquipmentPage = () => {
       ...formData,
       bookForEmails: emails,
     });
-    if (!valid) {
+
+    if (equipmentTimeOverlaps.length > 0) {
+      errs.overlap = equipmentTimeOverlaps.join('\n');
+    }
+
+    if (!valid || equipmentTimeOverlaps.length > 0) {
       setErrors(errs);
-      if (errs.duplicateItemReasons && roomEquipmentOverlaps.length > 0) {
+      if (errs.overlap) {
+        toast.error('Equipment time-slot overlap detected. Please select a different time or date.');
+      } else if (errs.duplicateItemReasons && roomEquipmentOverlaps.length > 0) {
         setDuplicateModalError(errs.duplicateItemReasons);
         setDuplicateModalOpen(true);
       }
+      return;
+    }
+
+    // Suggest available rooms that already have this equipment built-in before letting user book portable equipment
+    if (
+      needsRoomSuggestionDecision &&
+      (roomSuggestionAckKey !== suggestionSignature ||
+        (formData.availableRoomsOverrideReason || '').trim().length < 3)
+    ) {
+      setRoomSuggestionError('');
+      setRoomSuggestionModalOpen(true);
       return;
     }
 
@@ -442,7 +541,24 @@ const BookEquipmentPage = () => {
   };
 
   const handleSubmit = async () => {
-    // Re-verify real-time same-day stock availability before saving
+    // 1. Re-verify real-time equipment time-slot overlaps (by date, time, item stock, and venue)
+    const liveOverlaps = findEquipmentTimeOverlaps({
+      items: formData.items,
+      date: formData.date,
+      startTime: formData.startTime,
+      endTime: formData.endTime,
+      location: formData.location,
+      existingBookings: allBookings,
+      catalogItems,
+    });
+    if (liveOverlaps.length > 0) {
+      setErrors({ overlap: liveOverlaps.join('\n') });
+      toast.error(liveOverlaps[0]);
+      setStep(1);
+      return;
+    }
+
+    // 2. Re-verify real-time same-day stock availability before saving
     for (const sel of formData.items) {
       const catalogMatch = catalogItems.find((c) => c.id === sel.id || c.name === sel.name);
       if (catalogMatch) {
@@ -475,6 +591,21 @@ const BookEquipmentPage = () => {
         .map((d) => `${d.itemName} (Room already has ${d.builtInLabel}): ${d.reason}`)
         .join(' | ');
 
+      const skippedAvailableRooms =
+        needsRoomSuggestionDecision
+          ? availableEquippedRooms.slice(0, 12).map((r) => ({
+              room: r.room,
+              building: r.buildingShort,
+              matchedEquipment: r.matchedSummary,
+              freeForRequestedSlot: r.isFreeForRequestedSlot,
+              freeSlots: r.freeSlots,
+            }))
+          : [];
+      const skippedAvailableRoomsReason =
+        skippedAvailableRooms.length > 0
+          ? (formData.availableRoomsOverrideReason || '').trim()
+          : '';
+
       const payload = {
         userId: user.uid,
         userEmail: user.email,
@@ -492,6 +623,9 @@ const BookEquipmentPage = () => {
         ...(duplicateEquipmentReasons.length > 0
           ? { duplicateEquipmentReasons, duplicateEquipmentNote }
           : {}),
+        ...(skippedAvailableRooms.length > 0
+          ? { skippedAvailableRooms, skippedAvailableRoomsReason }
+          : {}),
         bookForEmails: bookForList,
         bookedFor: bookForList.join(', '),
         supervisorEmail: formData.supervisorEmail.trim().toLowerCase(),
@@ -502,16 +636,21 @@ const BookEquipmentPage = () => {
       try {
         await sendNewEquipmentBookingEmail({ ...payload, id: bookingId, status: BOOKING_STATUS.APPROVED });
       } catch (emailErr) {
-        // If server rejected due to concurrent stock conflict (409) or rule violation (400), rollback Firestore doc
+        // If server rejected due to concurrent stock/time overlap (409) or rule violation (400), rollback Firestore doc
         if (emailErr.status === 409 || emailErr.status === 400) {
           await deleteEquipmentBooking(bookingId).catch(() => {});
-          setStep(0);
+          setErrors({ overlap: emailErr.message });
+          setStep(1);
           throw emailErr;
         }
         console.warn('[Equipment Email]', emailErr.message);
       }
 
-      toast.success('✅ Equipment booked successfully! Calendar invitation sent.');
+      toast.success(
+        skippedAvailableRooms.length > 0
+          ? '✅ Equipment booked! Calendar invite & Supervisor availability notice sent.'
+          : '✅ Equipment booked successfully! Calendar invitation sent.'
+      );
       setFormData({
         items: [],
         date: minEqDateStr,
@@ -521,6 +660,7 @@ const BookEquipmentPage = () => {
         customLocation: '',
         location: '',
         duplicateItemReasons: {},
+        availableRoomsOverrideReason: '',
         department: '',
         reasonCategory: '',
         customReason: '',
@@ -529,6 +669,7 @@ const BookEquipmentPage = () => {
         bookForEmails: [],
         supervisorEmail: '',
       });
+      setRoomSuggestionAckKey('');
       setStep(0);
       setActiveTab('list');
     } catch (err) {
@@ -1063,7 +1204,26 @@ const BookEquipmentPage = () => {
                       id="eq-end-time"
                       className="input"
                       value={formData.endTime}
-                      onChange={e => { update({ endTime: e.target.value }); clearErr('endTime'); }}
+                      onChange={e => {
+                        const nextEnd = e.target.value;
+                        update({ endTime: nextEnd });
+                        clearErr('endTime');
+                        clearErr('overlap');
+                        if (nextEnd && formData.startTime && roomEquipmentOverlaps.length === 0) {
+                          const matchingRooms = findAvailableEquippedRooms({
+                            selectedItems: formData.items,
+                            date: formData.date,
+                            startTime: formData.startTime,
+                            endTime: nextEnd,
+                            roomBookings: allRoomBookings,
+                            excludeVenueOption: formData.locationOption,
+                          });
+                          if (matchingRooms.length > 0) {
+                            setRoomSuggestionError('');
+                            setRoomSuggestionModalOpen(true);
+                          }
+                        }
+                      }}
                       disabled={!formData.startTime}
                     >
                       <option value="">— select —</option>
@@ -1072,6 +1232,63 @@ const BookEquipmentPage = () => {
                     <ErrorMsg msg={errors.endTime} />
                   </div>
                 </div>
+
+                {/* Equipment Time-Slot Overlap Warning (Blocks double-booking by date, time, stock & venue) */}
+                {(equipmentTimeOverlaps.length > 0 || errors.overlap) && (
+                  <div
+                    id="equipment-overlap-error"
+                    className="rounded-2xl bg-red-500/15 border border-red-500/45 p-4 flex items-start gap-3 animate-fade-in"
+                  >
+                    <ExclamationTriangleIcon className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1 text-xs text-red-200">
+                      <p className="font-bold text-red-300 text-sm">
+                        Equipment Booking Overlap Detected
+                      </p>
+                      <p className="whitespace-pre-line leading-relaxed">
+                        {equipmentTimeOverlaps.length > 0
+                          ? equipmentTimeOverlaps.join('\n')
+                          : errors.overlap}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Smart Inline Banner: Rooms With This Equipment Are Available on Selected Date */}
+                {needsRoomSuggestionDecision && (
+                  <div
+                    id="available-equipped-rooms-banner"
+                    className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4 space-y-2.5 animate-fade-in"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5">
+                        <BuildingOffice2Icon className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                        <div className="text-xs">
+                          <p className="font-bold text-emerald-200 text-sm">
+                            {freeSlotEquippedRooms.length > 0
+                              ? `${freeSlotEquippedRooms.length} classroom${freeSlotEquippedRooms.length > 1 ? 's' : ''} with this built-in equipment ${freeSlotEquippedRooms.length > 1 ? 'are' : 'is'} FREE on ${formatDate(formData.date)}`
+                              : `${availableEquippedRooms.length} classroom${availableEquippedRooms.length > 1 ? 's' : ''} with this built-in equipment ${availableEquippedRooms.length > 1 ? 'have' : 'has'} open slots on ${formatDate(formData.date)}`}
+                          </p>
+                          <p className="text-emerald-200/80 mt-0.5">
+                            Book an equipped room instead to avoid unnecessary portable equipment requests.
+                            {formData.availableRoomsOverrideReason?.trim()
+                              ? ' (Override reason saved — your supervisor will be notified.)'
+                              : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoomSuggestionError('');
+                          setRoomSuggestionModalOpen(true);
+                        }}
+                        className="btn-secondary btn-sm border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20 shrink-0"
+                      >
+                        View Available Rooms ({availableEquippedRooms.length})
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Location / Venue Dropdown (Buildings & Classrooms + Other) */}
                 <div className="input-group">
@@ -1392,6 +1609,12 @@ const BookEquipmentPage = () => {
                             .join(' | '),
                         ]]
                       : []),
+                    ...(needsRoomSuggestionDecision && formData.availableRoomsOverrideReason?.trim()
+                      ? [[
+                          'Reason for Not Using Available Equipped Room',
+                          formData.availableRoomsOverrideReason.trim(),
+                        ]]
+                      : []),
                     ['Department', formData.department],
                     ['Reason', formData.reasonCategory === 'Other' ? formData.customReason : formData.reasonCategory],
                     ...(formData.specialRequirement?.trim() ? [['Special Requirement', formData.specialRequirement.trim()]] : []),
@@ -1404,6 +1627,22 @@ const BookEquipmentPage = () => {
                     </div>
                   ))}
                 </div>
+
+                {needsRoomSuggestionDecision && (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 p-3.5 text-xs text-amber-200 flex items-start gap-2.5">
+                    <ExclamationTriangleIcon className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold text-amber-100">
+                        Supervisor Notification Will Be Sent ({formData.supervisorEmail})
+                      </p>
+                      <p className="text-amber-200/85 mt-0.5 leading-relaxed">
+                        Your supervisor will automatically receive an alert listing your equipment booking along with the{' '}
+                        <span className="font-semibold text-white">{availableEquippedRooms.length} available equipped room{availableEquippedRooms.length > 1 ? 's' : ''}</span>{' '}
+                        and their open time slots on {formatDate(formData.date)}.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex justify-between pt-2">
                   <button type="button" className="btn-secondary" onClick={() => setStep(1)} disabled={submitting}>← Back</button>
@@ -1535,6 +1774,149 @@ const BookEquipmentPage = () => {
           )}
         </div>
       )}
+
+      {/* Pop-Up Modal: Equipped Rooms Available on Selected Date (Suggest Room Booking or Escalate to Supervisor) */}
+      <Modal
+        isOpen={roomSuggestionModalOpen && needsRoomSuggestionDecision}
+        onClose={() => setRoomSuggestionModalOpen(false)}
+        title="Rooms With This Equipment Are Available!"
+        size="lg"
+      >
+        <div className="space-y-4 animate-fade-in">
+          <div className="flex items-start gap-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 p-3.5">
+            <BuildingOffice2Icon className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
+            <div className="text-sm text-emerald-100">
+              <p className="font-bold text-emerald-200">
+                Save setup time — book a classroom that already has this equipment built in!
+              </p>
+              <p className="text-xs text-emerald-200/85 mt-1 leading-relaxed">
+                On <span className="font-semibold text-white">{formatDate(formData.date)}</span>
+                {formData.startTime && formData.endTime
+                  ? ` (${formData.startTime} – ${formData.endTime})`
+                  : ''}
+                , the following rooms already include your requested equipment and have open time slots.
+              </p>
+            </div>
+          </div>
+
+          {/* Available Equipped Rooms List */}
+          <div className="max-h-64 overflow-y-auto space-y-2.5 pr-1">
+            {availableEquippedRooms.map((r) => (
+              <div
+                key={r.venueLabel}
+                className={`rounded-xl p-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  r.isFreeForRequestedSlot
+                    ? 'bg-emerald-500/10 border-emerald-400/35'
+                    : 'bg-surface-900/80 border-white/10'
+                }`}
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-white text-sm">
+                      {r.buildingShort} - {r.room}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      ({r.expandable ? `${r.capacity}–${r.maxCapacity}` : r.maxCapacity} seats)
+                    </span>
+                    {formData.startTime && formData.endTime && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          r.isFreeForRequestedSlot
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            : 'bg-sky-500/15 text-sky-300 border border-sky-500/25'
+                        }`}
+                      >
+                        {r.isFreeForRequestedSlot ? (
+                          <>
+                            <CheckCircleIcon className="w-3 h-3" />
+                            Free {formData.startTime}–{formData.endTime}
+                          </>
+                        ) : (
+                          'Free Other Slots'
+                        )}
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="text-xs text-primary-300">
+                    <span className="text-slate-400">Built-In:</span> {r.matchedSummary}
+                  </p>
+                  <p className="text-xs text-slate-300">
+                    <span className="text-slate-400">Available Times:</span>{' '}
+                    <span className="font-medium text-emerald-200">{r.freeSlots.join(', ')}</span>
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleBookSuggestedRoom(r)}
+                  className="btn-success btn-sm shrink-0 whitespace-nowrap"
+                >
+                  Book This Room
+                  <ArrowRightIcon className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Override Option — Escalates Automatically to User's Supervisor */}
+          <div className="rounded-xl bg-red-500/10 border border-red-500/35 p-4 space-y-2.5">
+            <div className="flex items-start gap-2.5">
+              <ExclamationTriangleIcon className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+              <div className="text-xs text-red-200">
+                <p className="font-bold text-red-300">
+                  Still want to proceed without taking an available equipped room?
+                </p>
+                <p className="mt-0.5 leading-relaxed text-red-200/85">
+                  If you continue with portable equipment instead, a notification will automatically be emailed to your Supervisor
+                  {formData.supervisorEmail ? ` (${formData.supervisorEmail})` : ''} showing your booking AND all available equipped rooms &amp; free time slots listed above.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="override-available-rooms-reason"
+                className="block text-xs font-semibold text-white mb-1.5"
+              >
+                Why can&apos;t you use one of the available equipped rooms above? *
+              </label>
+              <textarea
+                id="override-available-rooms-reason"
+                rows={2}
+                className="input resize-none text-xs"
+                placeholder="e.g. Lab equipment is only in E&E Lab / Outdoor event / Specific hall required…"
+                value={formData.availableRoomsOverrideReason || ''}
+                onChange={(e) => {
+                  update({ availableRoomsOverrideReason: e.target.value });
+                  if (roomSuggestionError) setRoomSuggestionError('');
+                }}
+              />
+              {roomSuggestionError && (
+                <p className="text-xs text-red-400 mt-1 animate-fade-in">{roomSuggestionError}</p>
+              )}
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setRoomSuggestionModalOpen(false)}
+                className="btn-secondary flex-1"
+              >
+                Go Back &amp; Edit
+              </button>
+              <button
+                type="button"
+                id="confirm-override-equipped-rooms-btn"
+                onClick={handleConfirmRoomSuggestionOverride}
+                className="btn-danger flex-1"
+              >
+                Proceed Anyway &amp; Notify Supervisor
+              </button>
+            </div>
+          </div>
+        </div>
+      </Modal>
 
       {/* Pop-Up Modal: Classroom Already Has Selected Equipment */}
       <Modal

@@ -23,14 +23,15 @@ const BookingWizard = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  // Support deep-link: ?building=B&room=X&date=Y&start=Z
+  // Support deep-link: ?building=B&room=X&date=Y&start=Z&end=E
   const initialRoom     = searchParams.get('room') || '';
   const initialBuilding = searchParams.get('building') || '';
   const initialDate     = searchParams.get('date') || '';
   const initialStart    = searchParams.get('start') || '';
+  const initialEnd      = searchParams.get('end') || '';
 
   const [step,    setStep]    = useState(
-    () => (initialBuilding && initialRoom && initialDate && initialStart ? 2 : 0)
+    () => (initialBuilding && initialRoom && initialDate ? 2 : 0)
   );
   const [loading, setLoading] = useState(false);
   const [errors,  setErrors]  = useState({});
@@ -40,7 +41,7 @@ const BookingWizard = () => {
     rooms:              initialRoom ? [initialRoom] : [],
     date:               initialDate,
     startTime:          initialStart,
-    endTime:            '',
+    endTime:            initialEnd,
     seats:              '',
     reasonCategory:     '',
     customReason:       '',

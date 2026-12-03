@@ -417,11 +417,28 @@ const Step3Details = ({ formData, update, errors, setErrors, onNext, onBack }) =
         <label className="input-label" htmlFor="special-requirement">
           Special Requirement <span className="text-slate-500 font-normal">(Optional)</span>
         </label>
+        <div
+          id="no-equipment-special-req-notice"
+          className="mb-2 flex items-start gap-2.5 rounded-xl bg-red-500/15 border border-red-500/45 px-3.5 py-2.5 animate-fade-in"
+        >
+          <ExclamationTriangleIcon className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+          <p className="text-xs text-red-200 leading-relaxed">
+            <span className="font-bold text-red-300">No equipment requests in this field.</span>{' '}
+            If you need additional equipment (Projector, Extension Cord, Monitor, Camera, etc.), please visit the{' '}
+            <a
+              href="/book-equipment"
+              className="font-bold underline text-red-100 hover:text-white transition-colors"
+            >
+              Book Equipment
+            </a>{' '}
+            tab.
+          </p>
+        </div>
         <textarea
           id="special-requirement"
           rows={2}
-          className="input resize-none"
-          placeholder="e.g. Specific seating arrangement, extra chairs, early room opening…"
+          className="input resize-none border-red-500/30 focus:ring-red-400/60"
+          placeholder="e.g. Specific seating arrangement, extra chairs, early room opening (No equipment requests here)…"
           value={formData.specialRequirement || ''}
           onChange={e => update({ specialRequirement: e.target.value })}
         />
