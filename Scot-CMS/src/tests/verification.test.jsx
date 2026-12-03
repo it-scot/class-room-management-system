@@ -17,6 +17,7 @@ import {
   getRoomDetails,
   findEquipmentTimeOverlaps,
   findAvailableEquippedRooms,
+  findRoomBookingTimeConflicts,
 } from '../utils/constants';
 import { format, addDays } from 'date-fns';
 import { downloadDailyBookingsPDF } from '../utils/pdfExport';
@@ -51,6 +52,7 @@ vi.mock('../hooks/useEquipmentCatalog', () => ({
 // Mock Firestore booking services
 vi.mock('../services/bookingService', () => ({
   subscribeToAllBookings: vi.fn((cb) => {
+    const eqTestDate = format(addDays(new Date(), 3), 'yyyy-MM-dd');
     cb([
       {
         id: 'b1',
@@ -78,6 +80,20 @@ vi.mock('../services/bookingService', () => ({
         reason: 'Lecture Conduction',
         seats: 24,
         specialRequirement: '',
+        status: 'Approved',
+      },
+      {
+        id: 'b3',
+        building: 'Building 1 (Main)',
+        room: 'Board Room',
+        date: eqTestDate,
+        startTime: '09:00',
+        endTime: '12:00',
+        department: 'C&C Department',
+        bookedFor: 'jayanai@scot.lk',
+        userEmail: 'jayanai@scot.lk',
+        reason: 'Executive Briefing',
+        seats: 10,
         status: 'Approved',
       },
     ]);
@@ -398,6 +414,11 @@ describe('End-to-End Requirement Verification', () => {
       expect(screen.getAllByText('Camera').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Tripod').length).toBeGreaterThan(0);
 
+      // Date starts empty & required; select minEqDateTestStr to inspect live stock
+      const dateInput = screen.getByLabelText(/Booking Date/i);
+      expect(dateInput).toHaveValue('');
+      fireEvent.change(dateInput, { target: { value: minEqDateTestStr } });
+
       // Generator has maxQuantity 1 and 1 is already booked on minEqDate -> disabled + hover tooltip
       expect(screen.getByText(/0\/1 left · Fully Booked/i)).toBeInTheDocument();
       expect(screen.getByRole('tooltip')).toHaveTextContent(/Please try again on a different date/i);
@@ -425,16 +446,21 @@ describe('End-to-End Requirement Verification', () => {
       mockAuthState.role = 'admin';
     });
 
-    it('BookEquipmentPage pops up duplicate equipment modal and reason box when classroom already has selected item', () => {
+    it('BookEquipmentPage requires date, blocks overlapping booked rooms, suggests available equipped rooms when venue lacks item, and handles built-in duplicate equipment', () => {
       render(
         <MemoryRouter>
           <BookEquipmentPage />
         </MemoryRouter>
       );
 
-      // Select Projector on Step 0 and proceed to Step 1
+      // Select Projector on Step 0 without picking date -> Continue is blocked with required date error
       const projectorCards = screen.getAllByText('Projector');
       fireEvent.click(projectorCards[projectorCards.length - 1]);
+      fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
+      expect(screen.getByText(/Please select a booking date/i)).toBeInTheDocument();
+
+      // Pick valid date and proceed to Step 1
+      fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: minEqDateTestStr } });
       fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
 
       // Choose Building 1 - Classroom 101 (which already has Projector 1 built in)
@@ -458,9 +484,25 @@ describe('End-to-End Requirement Verification', () => {
       expect(screen.queryByText(/Classroom Already Has This Equipment/i)).not.toBeInTheDocument();
       expect(screen.getByDisplayValue('Dual projection setup for guest seminar')).toBeInTheDocument();
 
-      // Switching venue to Building 2 - Library (No Projector) clears the duplicate warning
+      // Now select overlapping time 09:00 - 11:00 and switch venue to Building 1 - Board Room (booked 09:00-12:00 by jayanai@scot.lk)
+      fireEvent.change(screen.getByLabelText(/Start Time/i), { target: { value: '09:00' } });
+      fireEvent.change(screen.getByLabelText(/End Time/i), { target: { value: '11:00' } });
+      fireEvent.change(venueSelect, { target: { value: 'Building 1 - Board Room' } });
+
+      // Hard-block Room Conflict modal must appear showing conflicting session email and time
+      expect(screen.getByText(/Location Already Booked During This Time/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/jayanai@scot\.lk/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/09:00 – 12:00/i).length).toBeGreaterThan(0);
+
+      // Click "Select Another Location" -> clears venue & closes conflict modal
+      const chooseLocBtns = screen.getAllByRole('button', { name: /Select Another Location/i });
+      fireEvent.click(chooseLocBtns[chooseLocBtns.length - 1]);
+      expect(screen.queryByText(/Location Already Booked During This Time/i)).not.toBeInTheDocument();
+
+      // Switching venue to Building 2 - Library (No Projector) must immediately open Available Equipped Rooms modal
       fireEvent.change(venueSelect, { target: { value: 'Building 2 - Library' } });
-      expect(screen.queryByText(/This classroom already has Projector!/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/Rooms With This Equipment Are Available!/i)).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /Book This Room/i }).length).toBeGreaterThan(0);
     });
 
     it('detects equipment time-slot overlaps and suggests available equipped rooms with free time slots', () => {
@@ -530,6 +572,28 @@ describe('End-to-End Requirement Verification', () => {
       expect(c101).toBeDefined();
       expect(c101.isFreeForRequestedSlot).toBe(false);
       expect(c101.freeSlots).toEqual(['08:00 – 09:00', '11:00 – 18:00']);
+      // 3. Room-booking overlap check for equipment location
+      const roomConflicts = findRoomBookingTimeConflicts({
+        locationOption: 'Building 1 - Classroom 101',
+        date: '2026-12-15',
+        startTime: '09:30',
+        endTime: '10:30',
+        roomBookings: [
+          {
+            id: 'rm_busy_1',
+            building: 'Building 1 (Main)',
+            room: 'Classroom 101',
+            date: '2026-12-15',
+            startTime: '09:00',
+            endTime: '11:00',
+            bookedFor: 'kasun@scot.lk',
+            reason: 'Lecture Conduction',
+            status: 'Approved',
+          },
+        ],
+      });
+      expect(roomConflicts).toHaveLength(1);
+      expect(roomConflicts[0].bookedFor).toBe('kasun@scot.lk');
     });
 
     it('BookEquipmentPage pops up Available Equipped Rooms suggestion modal when time slot is chosen for built-in equipment', () => {
@@ -539,7 +603,8 @@ describe('End-to-End Requirement Verification', () => {
         </MemoryRouter>
       );
 
-      // Select Projector on Step 0 and proceed to Step 1
+      // Select required date & Projector on Step 0 and proceed to Step 1
+      fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: minEqDateTestStr } });
       const projectorCards = screen.getAllByText('Projector');
       fireEvent.click(projectorCards[projectorCards.length - 1]);
       fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));

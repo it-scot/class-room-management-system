@@ -381,6 +381,21 @@ export const findAvailableEquippedRooms = ({
   }
 
   const excludedVenue = parseVenueRoom(excludeVenueOption);
+
+  // Exclude items that the currently selected classroom ALREADY has built in,
+  // so suggestions target only requested equipment missing from the chosen location.
+  const builtInAtSelectedIds = new Set(
+    excludedVenue
+      ? findRoomEquipmentOverlaps(excludeVenueOption, selectedItems).map((o) => o.itemId)
+      : []
+  );
+  const missingSelectedItems = selectedItems.filter(
+    (it) => !builtInAtSelectedIds.has(it.id || it.name)
+  );
+  if (missingSelectedItems.length === 0) {
+    return [];
+  }
+
   const activeDayRoomBookings = (roomBookings || []).filter(
     (b) =>
       b &&
@@ -405,7 +420,7 @@ export const findAvailableEquippedRooms = ({
       }
 
       const venueLabel = `${bShort} - ${room}`;
-      const matchedItems = findRoomEquipmentOverlaps(venueLabel, selectedItems);
+      const matchedItems = findRoomEquipmentOverlaps(venueLabel, missingSelectedItems);
       if (matchedItems.length === 0) return;
 
       const roomDayBookings = activeDayRoomBookings.filter(
@@ -530,6 +545,54 @@ export const findEquipmentTimeOverlaps = ({
   });
 
   return conflicts;
+};
+
+/**
+ * Detect if the campus classroom/location chosen for an equipment booking is ALREADY booked
+ * in `bookings` during an overlapping time window on that date.
+ * Returns normalized conflict details so the UI can block the request and display who holds the session.
+ */
+export const findRoomBookingTimeConflicts = ({
+  locationOption = '',
+  location = '',
+  date = '',
+  startTime = '',
+  endTime = '',
+  roomBookings = [],
+} = {}) => {
+  const venue = parseVenueRoom(locationOption || location);
+  if (!venue || !date || !startTime || !endTime || endTime <= startTime || !Array.isArray(roomBookings)) {
+    return [];
+  }
+
+  const targetRoom = venue.room.toLowerCase();
+  const targetBldg = venue.buildingShort.toLowerCase();
+
+  return roomBookings
+    .filter((b) => {
+      if (!b || b.date !== date) return false;
+      if (b.status === BOOKING_STATUS.CANCELLED || b.status === BOOKING_STATUS.REJECTED) {
+        return false;
+      }
+      if (!b.startTime || !b.endTime) return false;
+      if (String(b.room || '').trim().toLowerCase() !== targetRoom) return false;
+      if (b.building && normalizeBuildingShort(b.building) !== targetBldg) return false;
+      return doTimesOverlap(startTime, endTime, b.startTime, b.endTime);
+    })
+    .map((b) => ({
+      id: b.id,
+      room: b.room,
+      building: b.building || venue.building,
+      buildingShort: venue.buildingShort,
+      date: b.date,
+      startTime: b.startTime,
+      endTime: b.endTime,
+      bookedByEmail: b.userEmail || b.bookedFor || 'SCOT Staff',
+      bookedFor: b.bookedFor || b.inPersonLecturers || b.userEmail || 'SCOT Staff',
+      department: b.department || '',
+      reason: b.reason || 'Scheduled Session',
+    }))
+    .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
 };
 
 export const DEPARTMENTS = [
