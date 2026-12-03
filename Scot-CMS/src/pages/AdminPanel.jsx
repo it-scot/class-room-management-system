@@ -702,24 +702,24 @@ const AdminPanel = () => {
       </div>
 
       {/* Section Tabs: Room Bookings | Equipment Bookings | Manage Equipment | Room Tags | Staff KPI */}
-      <div className="flex items-center gap-2 mb-5 bg-surface-800 p-1 rounded-xl border border-white/10 w-fit flex-wrap">
+      <div className="flex items-center gap-1.5 sm:gap-2 mb-5 bg-surface-800 p-1.5 rounded-xl border border-white/10 w-full sm:w-fit overflow-x-auto sm:overflow-visible scrollbar-none">
         <button
           type="button"
           onClick={() => setActiveTab('rooms')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'rooms' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
+          className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 ${activeTab === 'rooms' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
             }`}
         >
-          <AcademicCapIcon className="w-4 h-4" />
+          <AcademicCapIcon className="w-4 h-4 shrink-0" />
           Room Bookings
           <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15">{roomBookings.length}</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('equipment')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'equipment' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
+          className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 ${activeTab === 'equipment' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
             }`}
         >
-          <WrenchScrewdriverIcon className="w-4 h-4" />
+          <WrenchScrewdriverIcon className="w-4 h-4 shrink-0" />
           Equipment Bookings
           <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15">{equipmentBookings.length}</span>
         </button>
@@ -727,10 +727,10 @@ const AdminPanel = () => {
           type="button"
           id="tab-manage-equipment"
           onClick={() => setActiveTab('catalog')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'catalog' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
+          className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 ${activeTab === 'catalog' ? 'bg-primary-600 text-white shadow' : 'text-slate-400 hover:text-white'
             }`}
         >
-          <CubeIcon className="w-4 h-4" />
+          <CubeIcon className="w-4 h-4 shrink-0" />
           Manage Equipment
           <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15">{catalogItems.length}</span>
         </button>
@@ -738,10 +738,10 @@ const AdminPanel = () => {
           type="button"
           id="tab-manage-room-tags"
           onClick={() => setActiveTab('rooms_config')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'rooms_config' ? 'bg-fuchsia-600 text-white shadow' : 'text-slate-400 hover:text-white'
+          className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 ${activeTab === 'rooms_config' ? 'bg-fuchsia-600 text-white shadow' : 'text-slate-400 hover:text-white'
             }`}
         >
-          <TagIcon className="w-4 h-4" />
+          <TagIcon className="w-4 h-4 shrink-0" />
           Room Equipment Tags
           <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15">{totalManagedRooms}</span>
         </button>
@@ -749,10 +749,10 @@ const AdminPanel = () => {
           type="button"
           id="tab-staff-tracking"
           onClick={() => setActiveTab('tracking')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'tracking' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
+          className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 ${activeTab === 'tracking' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
             }`}
         >
-          <DocumentChartBarIcon className="w-4 h-4" />
+          <DocumentChartBarIcon className="w-4 h-4 shrink-0" />
           Staff KPI & Reports
           {kpiReport.summary.overdueCount > 0 && (
             <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-red-500 text-white font-bold">
@@ -779,29 +779,29 @@ const AdminPanel = () => {
                 />
               </div>
               {/* Date Range Filter */}
-              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-                <div className="relative flex-1 sm:flex-none">
-                  <label className="absolute -top-2 left-3 text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-[#0f172a] px-1">
+              <div className="grid grid-cols-1 sm:flex sm:items-center gap-2.5 sm:gap-2 pt-1 sm:pt-0">
+                <div className="relative min-w-0">
+                  <label className="block sm:absolute sm:-top-2 sm:left-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider sm:bg-[#0f172a] sm:px-1 mb-1 sm:mb-0">
                     From
                   </label>
                   <input
                     id="date-from"
                     type="date"
-                    className="input w-full sm:w-auto pt-3"
+                    className="input w-full sm:w-auto sm:pt-3"
                     value={dateFrom}
                     max={dateTo || undefined}
                     onChange={e => setDateFrom(e.target.value)}
                   />
                 </div>
                 <span className="text-slate-500 text-sm hidden sm:block">→</span>
-                <div className="relative flex-1 sm:flex-none">
-                  <label className="absolute -top-2 left-3 text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-[#0f172a] px-1">
+                <div className="relative min-w-0">
+                  <label className="block sm:absolute sm:-top-2 sm:left-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider sm:bg-[#0f172a] sm:px-1 mb-1 sm:mb-0">
                     To
                   </label>
                   <input
                     id="date-to"
                     type="date"
-                    className="input w-full sm:w-auto pt-3"
+                    className="input w-full sm:w-auto sm:pt-3"
                     value={dateTo}
                     min={dateFrom || undefined}
                     onChange={e => setDateTo(e.target.value)}
@@ -811,7 +811,7 @@ const AdminPanel = () => {
                   <button
                     id="clear-date-range"
                     onClick={() => { setDateFrom(''); setDateTo(''); }}
-                    className="btn-secondary btn-sm whitespace-nowrap"
+                    className="btn-secondary btn-sm whitespace-nowrap w-full sm:w-auto"
                     title="Clear date range"
                   >
                     ✕ Clear
@@ -1627,7 +1627,7 @@ const AdminPanel = () => {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                 Category *
@@ -1850,7 +1850,7 @@ const AdminPanel = () => {
           </div>
 
           {/* Capacity & Expandable Settings */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">Base Seats *</label>
               <input

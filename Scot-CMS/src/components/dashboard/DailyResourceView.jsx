@@ -141,13 +141,13 @@ const DailyResourceView = ({ date, bookings, onDateChange, showPdfButton = true 
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
           {/* Date navigation */}
-          <div className="flex items-center gap-1 bg-surface-800 p-1 rounded-xl border border-white/10">
+          <div className="flex items-center justify-between gap-1 bg-surface-800 p-1 rounded-xl border border-white/10 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => shiftDate(-1)}
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
               title="Previous day"
             >
               <ChevronLeftIcon className="w-4 h-4" />
@@ -155,7 +155,8 @@ const DailyResourceView = ({ date, bookings, onDateChange, showPdfButton = true 
             <input
               type="date"
               aria-label="Filter schedule by date"
-              className="bg-transparent border-none text-xs sm:text-sm text-white px-2 py-1 focus:outline-none"
+              className="bg-transparent border-none text-xs sm:text-sm text-white px-2 py-1 focus:outline-none min-w-0 flex-1 sm:flex-none text-center"
+              style={{ colorScheme: 'dark' }}
               value={selectedDate}
               onChange={(e) => {
                 if (e.target.value) updateDate(e.target.value);
@@ -164,7 +165,7 @@ const DailyResourceView = ({ date, bookings, onDateChange, showPdfButton = true 
             <button
               type="button"
               onClick={() => shiftDate(1)}
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
               title="Next day"
             >
               <ChevronRightIcon className="w-4 h-4" />
@@ -172,7 +173,7 @@ const DailyResourceView = ({ date, bookings, onDateChange, showPdfButton = true 
             <button
               type="button"
               onClick={() => updateDate(format(new Date(), 'yyyy-MM-dd'))}
-              className="px-2.5 py-1.5 text-xs font-semibold text-primary-300 hover:bg-primary-500/20 rounded-lg transition-colors"
+              className="px-2.5 py-1.5 text-xs font-semibold text-primary-300 hover:bg-primary-500/20 rounded-lg transition-colors shrink-0"
             >
               Today
             </button>
@@ -184,7 +185,7 @@ const DailyResourceView = ({ date, bookings, onDateChange, showPdfButton = true 
               type="button"
               id="download-gantt-pdf-btn"
               onClick={handleDownloadPdf}
-              className="btn-primary btn-sm flex items-center gap-1.5"
+              className="btn-primary btn-sm flex items-center justify-center gap-1.5 w-full sm:w-auto"
             >
               <ArrowDownTrayIcon className="w-4 h-4" />
               Download PDF

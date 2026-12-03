@@ -89,26 +89,26 @@ const MyBookingsPage = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 mb-6 bg-surface-800 p-1 rounded-xl border border-white/10 w-fit">
+      <div className="grid grid-cols-2 sm:flex items-center gap-1.5 sm:gap-2 mb-6 bg-surface-800 p-1 rounded-xl border border-white/10 w-full sm:w-fit">
         <button
           type="button"
           onClick={() => setActiveTab('rooms')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${
+          className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap ${
             activeTab === 'rooms' ? 'bg-primary-600 text-white' : 'text-slate-400 hover:text-white'
           }`}
         >
-          <AcademicCapIcon className="w-4 h-4" />
-          Room Bookings ({roomBookings.length})
+          <AcademicCapIcon className="w-4 h-4 shrink-0" />
+          <span className="truncate">Room Bookings ({roomBookings.length})</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('equipment')}
-          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${
+          className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap ${
             activeTab === 'equipment' ? 'bg-primary-600 text-white' : 'text-slate-400 hover:text-white'
           }`}
         >
-          <WrenchScrewdriverIcon className="w-4 h-4" />
-          Equipment Bookings ({eqBookings.length})
+          <WrenchScrewdriverIcon className="w-4 h-4 shrink-0" />
+          <span className="truncate">Equipment Bookings ({eqBookings.length})</span>
         </button>
       </div>
 

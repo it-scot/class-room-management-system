@@ -968,11 +968,11 @@ const BookEquipmentPage = () => {
         </div>
 
         {/* Mode Switcher */}
-        <div className="flex items-center bg-surface-800 p-1 rounded-xl border border-white/10 self-start sm:self-auto">
+        <div className="grid grid-cols-2 sm:flex items-center bg-surface-800 p-1 rounded-xl border border-white/10 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setActiveTab('book')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+            className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all text-center whitespace-nowrap ${
               activeTab === 'book' ? 'bg-primary-600 text-white shadow-md' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -981,12 +981,12 @@ const BookEquipmentPage = () => {
           <button
             type="button"
             onClick={() => setActiveTab('list')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
+            className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
               activeTab === 'list' ? 'bg-primary-600 text-white shadow-md' : 'text-slate-400 hover:text-white'
             }`}
           >
-            All Equipment Bookings
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15">
+            <span className="truncate">All Equipment Bookings</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15 shrink-0">
               {visibleBookings.length}
             </span>
           </button>
@@ -1417,7 +1417,7 @@ const BookEquipmentPage = () => {
                     </div>
 
                     {/* Time */}
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                       <div className="input-group">
                         <label className="input-label" htmlFor="eq-start-time">Start Time *</label>
                         <select
@@ -1803,7 +1803,7 @@ const BookEquipmentPage = () => {
                 </div>
 
                 {/* Time */}
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   <div className="input-group">
                     <label className="input-label" htmlFor="eq-start-time">Start Time *</label>
                     <select
@@ -1983,7 +1983,7 @@ const BookEquipmentPage = () => {
 
                 {/* Book For (@scot.lk emails) */}
                 <div className="input-group">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <label className="input-label mb-0" htmlFor="eq-book-for">Book For (@{ALLOWED_DOMAIN} emails) *</label>
                     {user?.email && !formData.bookForEmails.includes(user.email.toLowerCase()) && (
                       <button
@@ -2047,9 +2047,9 @@ const BookEquipmentPage = () => {
                   <ErrorMsg msg={errors.supervisorEmail} />
                 </div>
 
-                <div className="flex justify-between pt-2">
-                  <button type="button" className="btn-secondary" onClick={() => setStep(0)}>← Back</button>
-                  <button type="button" className="btn-primary" onClick={handleProceedToReview}>Review →</button>
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2.5 pt-2">
+                  <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setStep(0)}>← Back</button>
+                  <button type="button" className="btn-primary w-full sm:w-auto" onClick={handleProceedToReview}>Review →</button>
                 </div>
               </div>
             )}
@@ -2101,9 +2101,9 @@ const BookEquipmentPage = () => {
                     ['Book For', formData.bookForEmails.join(', ')],
                     ['Supervisor Email', formData.supervisorEmail],
                   ].map(([lbl, val]) => (
-                    <div key={lbl} className="flex justify-between gap-4 py-1.5 border-b border-white/6 last:border-0">
+                    <div key={lbl} className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-4 py-2 border-b border-white/6 last:border-0">
                       <span className="text-xs text-slate-500 shrink-0">{lbl}</span>
-                      <span className="text-slate-200 font-medium text-right break-all">{val}</span>
+                      <span className="text-slate-200 font-medium sm:text-right break-words">{val}</span>
                     </div>
                   ))}
                 </div>
@@ -2124,9 +2124,9 @@ const BookEquipmentPage = () => {
                   </div>
                 )}
 
-                <div className="flex justify-between pt-2">
-                  <button type="button" className="btn-secondary" onClick={() => setStep(1)} disabled={submitting}>← Back</button>
-                  <button type="button" className="btn-primary btn-lg" onClick={handleSubmit} disabled={submitting}>
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2.5 pt-2">
+                  <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setStep(1)} disabled={submitting}>← Back</button>
+                  <button type="button" className="btn-primary btn-lg w-full sm:w-auto" onClick={handleSubmit} disabled={submitting}>
                     {submitting ? <><Spinner size="sm" /> Submitting…</> : '🚀 Confirm Equipment Booking'}
                   </button>
                 </div>

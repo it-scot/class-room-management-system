@@ -7,9 +7,9 @@ import { getRoomDetails } from '../../utils/constants';
 import Spinner from '../common/Spinner';
 
 const Row = ({ label, value }) => (
-  <div className="flex justify-between items-start gap-4 py-2.5 border-b border-white/6 last:border-0">
+  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1 sm:gap-4 py-2.5 border-b border-white/6 last:border-0">
     <span className="text-xs text-slate-500 shrink-0">{label}</span>
-    <span className="text-sm text-slate-200 font-medium text-right break-all">{value || '—'}</span>
+    <span className="text-sm text-slate-200 font-medium sm:text-right break-words">{value || '—'}</span>
   </div>
 );
 
@@ -88,12 +88,12 @@ const Step4Confirm = ({ formData: f, onBack, onSubmit, loading }) => {
         ✅ Your booking{rooms.length > 1 ? 's' : ''} will be instantly confirmed if the room is available.
       </div>
 
-      <div className="flex justify-between pt-2">
-        <button type="button" className="btn-secondary" onClick={onBack} disabled={loading}>← Back</button>
+      <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2.5 pt-2">
+        <button type="button" className="btn-secondary w-full sm:w-auto" onClick={onBack} disabled={loading}>← Back</button>
         <button
           id="submit-booking-btn"
           type="button"
-          className="btn-primary btn-lg"
+          className="btn-primary btn-lg w-full sm:w-auto"
           onClick={onSubmit}
           disabled={loading}
         >

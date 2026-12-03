@@ -42,15 +42,29 @@
   .btn-sm  { @apply px-3 py-1.5 text-xs rounded-lg min-h-[36px]; }
   .btn-lg  { @apply px-5 py-3 text-base rounded-2xl; }
 
-  /* Inputs — large enough on mobile */
+  /* Inputs — large enough on mobile, zero horizontal overflow */
   .input {
-    @apply w-full bg-surface-800 border border-white/10 rounded-xl px-4 py-3 text-sm text-slate-100
+    @apply w-full min-w-0 max-w-full bg-surface-800 border border-white/10 rounded-xl px-3.5 sm:px-4 py-3 text-sm text-slate-100
            placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent
            transition-all duration-200 disabled:opacity-50;
     min-height: 44px;
+    color-scheme: dark;
+  }
+  input[type='date'].input {
+    -webkit-appearance: none;
+    appearance: none;
   }
   .input-label  { @apply block text-xs font-medium text-slate-400 mb-1.5; }
-  .input-group  { @apply flex flex-col gap-1; }
+  .input-group  { @apply flex flex-col gap-1 min-w-0; }
+
+  /* Hidden scrollbar utility for mobile horizontal tab/filter strips */
+  .scrollbar-none {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
 
   /* Badge */
   .badge         { @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium; }
@@ -160,36 +174,37 @@
 
 /* Show More Popup Overlay */
 .rbc-overlay {
-  @apply glass-dark p-4 shadow-[0_20px_50px_rgba(0,0,0,0.5)] border border-white/20 rounded-xl !important;
-  background: rgba(15, 23, 42, 0.95) !important;
+  @apply glass-dark p-3 sm:p-4 shadow-[0_20px_50px_rgba(0,0,0,0.5)] border border-white/20 rounded-xl !important;
+  background: rgba(15, 23, 42, 0.96) !important;
   backdrop-filter: blur(16px);
-  min-width: 250px;
+  min-width: 220px;
+  max-width: calc(100vw - 24px) !important;
   z-index: 50 !important;
 }
 .rbc-overlay-header {
   @apply border-b border-white/10 pb-3 mb-3 text-sm font-bold text-white flex justify-between items-center !important;
 }
 .rbc-show-more { 
-  @apply text-primary-400 font-bold mt-1 ml-2 px-2 py-0.5 rounded bg-primary-500/10 hover:bg-primary-500/20 transition-colors inline-block !important;
+  @apply text-primary-400 font-bold mt-1 ml-1 sm:ml-2 px-1.5 sm:px-2 py-0.5 rounded bg-primary-500/10 hover:bg-primary-500/20 transition-colors inline-block !important;
   font-size: 0.7rem !important;
 }
 
 /* Toolbar Styling */
 .rbc-toolbar {
-  @apply mb-4 flex flex-wrap gap-4 items-center justify-between !important;
+  @apply mb-4 flex flex-wrap gap-2 sm:gap-4 items-center justify-between !important;
 }
 .rbc-toolbar button {
-  @apply px-4 py-2 text-sm font-medium text-slate-300 bg-surface-800 border border-white/10 rounded-lg transition-all hover:bg-surface-700 hover:text-white !important;
+  @apply px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-medium text-slate-300 bg-surface-800 border border-white/10 rounded-lg transition-all hover:bg-surface-700 hover:text-white !important;
   box-shadow: none !important;
 }
 .rbc-toolbar button:active, .rbc-toolbar button.rbc-active {
   @apply bg-primary-600 border-primary-500 text-white shadow-[0_0_15px_rgba(99,102,241,0.4)] !important;
 }
 .rbc-toolbar .rbc-btn-group {
-  @apply flex gap-1 !important;
+  @apply flex flex-wrap gap-1 !important;
 }
 .rbc-toolbar .rbc-toolbar-label {
-  @apply text-lg font-bold text-white tracking-wide !important;
+  @apply text-sm sm:text-lg font-bold text-white tracking-wide text-center w-full sm:w-auto !important;
 }
 
 /* Time Grid (Week/Day View) */
@@ -396,7 +411,7 @@
 
 /* Tactile hardware spec tag */
 .facility-chip {
-  @apply inline-flex items-center gap-2 rounded-xl border border-white/[0.08]
+  @apply inline-flex items-center gap-2 max-w-full rounded-xl border border-white/[0.08]
          bg-[#0d1324]/85 px-2.5 py-1.5 text-left transition-all duration-200;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }

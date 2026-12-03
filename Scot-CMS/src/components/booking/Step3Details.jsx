@@ -286,7 +286,7 @@ const Step3Details = ({ formData, update, errors, setErrors, onNext, onBack }) =
       </div>
 
       {/* Time row */}
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
         <div className="input-group">
           <label className="input-label" htmlFor="start-time">Start Time *</label>
           <select
@@ -464,7 +464,7 @@ const Step3Details = ({ formData, update, errors, setErrors, onNext, onBack }) =
 
       {/* Book For (@scot.lk emails only) */}
       <div className="input-group">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <label className="input-label mb-0" htmlFor="book-for-email">
             Book For (@{ALLOWED_DOMAIN} emails) *
           </label>
@@ -555,12 +555,12 @@ const Step3Details = ({ formData, update, errors, setErrors, onNext, onBack }) =
         <ErrorMsg msg={errors.supervisorEmail} />
       </div>
 
-      <div className="flex justify-between pt-2">
-        <button type="button" className="btn-secondary" onClick={onBack}>← Back</button>
+      <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2.5 pt-2">
+        <button type="button" className="btn-secondary w-full sm:w-auto" onClick={onBack}>← Back</button>
         <button
           id="step3-next-btn"
           type="button"
-          className="btn-primary"
+          className="btn-primary w-full sm:w-auto"
           onClick={handleNext}
           disabled={isOverMaxCapacity}
         >

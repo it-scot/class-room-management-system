@@ -33,7 +33,7 @@ const Modal = ({ isOpen, onClose, title, children, size = 'md' }) => {
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -45,7 +45,7 @@ const Modal = ({ isOpen, onClose, title, children, size = 'md' }) => {
       />
       {/* Panel */}
       <div
-        className={`relative z-10 w-full ${sizeClass} bg-surface-800/95 backdrop-blur-xl border border-white/15 rounded-2xl shadow-2xl animate-slide-up p-5 sm:p-6 max-h-[90vh] overflow-y-auto my-auto`}
+        className={`relative z-10 w-full ${sizeClass} bg-surface-800/95 backdrop-blur-xl border border-white/15 rounded-2xl shadow-2xl animate-slide-up p-4 sm:p-6 max-h-[88dvh] overflow-y-auto my-auto`}
       >
         <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-white/10">
           <h2 id="modal-title" className="text-base sm:text-lg font-bold text-white leading-snug">
