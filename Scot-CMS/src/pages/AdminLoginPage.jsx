@@ -1,6 +1,7 @@
 // src/pages/AdminLoginPage.jsx
 import React, { useState } from 'react';
 import toast from 'react-hot-toast';
+import { triggerWelcomeSplash } from '../components/common/WelcomeSplash';
 
 const AdminLoginPage = ({ onLoginSuccess }) => {
   const [username, setUsername] = useState('');
@@ -21,6 +22,7 @@ const AdminLoginPage = ({ onLoginSuccess }) => {
 
     if (allowedAdmins.includes(username) && password === username) {
       sessionStorage.setItem('scot_admin_auth', 'true');
+      triggerWelcomeSplash('Admin');
       toast.success('Admin authenticated successfully');
       onLoginSuccess();
     } else {

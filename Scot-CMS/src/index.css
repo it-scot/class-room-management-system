@@ -281,6 +281,30 @@
 .animate-fade-in  { animation: fade-in  0.25s ease both; }
 .animate-slide-up { animation: slide-up 0.35s ease both; }
 
+/* ── Welcome Splash Animations ───────────────────────────────────────────── */
+@keyframes welcome-float {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-5px); }
+}
+@keyframes welcome-fill {
+  0%   { width: 6%; }
+  55%  { width: 74%; }
+  100% { width: 100%; }
+}
+@keyframes welcome-indeterminate {
+  0%   { width: 32%; transform: translateX(-110%); }
+  100% { width: 42%; transform: translateX(300%); }
+}
+.welcome-logo-float {
+  animation: welcome-float 2.6s ease-in-out infinite;
+}
+.welcome-progress-fill {
+  animation: welcome-fill 1.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.welcome-progress-indeterminate {
+  animation: welcome-indeterminate 1.25s ease-in-out infinite;
+}
+
 /* ── Room Hardware Icon Micro-Animations ─────────────────────────────────── */
 @keyframes screen-scan {
   0%, 100% { transform: translateY(0); opacity: 0.25; }

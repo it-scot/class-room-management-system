@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { signInWithGoogle } from '../services/authService';
 import { useAuth } from '../store/AuthContext';
 import Spinner from '../components/common/Spinner';
+import WelcomeSplash, { triggerWelcomeSplash } from '../components/common/WelcomeSplash';
 import toast from 'react-hot-toast';
 
 const LoginPage = () => {
@@ -23,8 +24,9 @@ const LoginPage = () => {
     setError('');
     setSigningIn(true);
     try {
-      await signInWithGoogle();
-      toast.success('Welcome back! 👋');
+      const res = await signInWithGoogle();
+      const firstName = res?.user?.displayName?.trim()?.split(/\s+/)?.[0] || '';
+      triggerWelcomeSplash(firstName || '1');
       navigate('/');
     } catch (err) {
       setError(err.message || 'Sign-in failed. Please try again.');
@@ -36,9 +38,10 @@ const LoginPage = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-surface-900">
-        <Spinner size="lg" />
-      </div>
+      <WelcomeSplash
+        subtitle="Loading SCOT Facility Management System…"
+        indeterminate
+      />
     );
   }
 

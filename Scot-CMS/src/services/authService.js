@@ -70,6 +70,16 @@ export const signInWithGoogle = async () => {
  * Sign out the current user.
  */
 export const signOutUser = async () => {
+  try {
+    sessionStorage.removeItem('scot_welcome_force');
+    Object.keys(sessionStorage).forEach((k) => {
+      if (k.startsWith('scot_welcome_seen_')) {
+        sessionStorage.removeItem(k);
+      }
+    });
+  } catch {
+    /* ignore */
+  }
   await signOut(auth);
 };
 

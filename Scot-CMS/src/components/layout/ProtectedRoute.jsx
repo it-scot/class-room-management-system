@@ -4,16 +4,17 @@
 import React from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../store/AuthContext';
-import Spinner from '../common/Spinner';
+import WelcomeSplash from '../common/WelcomeSplash';
 
 const ProtectedRoute = ({ children, adminOnly = false }) => {
   const { user, isAdmin, loading } = useAuth();
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-surface-900">
-        <Spinner size="lg" />
-      </div>
+      <WelcomeSplash
+        subtitle="Loading your SCOT campus workspace…"
+        indeterminate
+      />
     );
   }
 

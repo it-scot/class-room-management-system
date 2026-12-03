@@ -8,7 +8,7 @@ import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './store/AuthContext';
 import ProtectedRoute   from './components/layout/ProtectedRoute';
 import Navbar           from './components/layout/Navbar';
-import Spinner          from './components/common/Spinner';
+import WelcomeSplash, { WelcomeOverlay } from './components/common/WelcomeSplash';
 
 import LoginPage         from './pages/LoginPage';
 import DashboardPage     from './pages/DashboardPage';
@@ -51,9 +51,10 @@ const AdminRoute = () => {
 
   if (loading && !isSessionAuth) {
     return (
-      <div className="min-h-screen bg-surface-900 flex items-center justify-center">
-        <Spinner size="lg" />
-      </div>
+      <WelcomeSplash
+        subtitle="Verifying administrator session…"
+        indeterminate
+      />
     );
   }
 
@@ -70,6 +71,7 @@ const AdminRoute = () => {
 
 const App = () => (
   <AuthProvider>
+    <WelcomeOverlay />
     <BrowserRouter>
       <Toaster
         position="top-right"
