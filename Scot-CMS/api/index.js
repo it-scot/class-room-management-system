@@ -500,8 +500,8 @@ const supervisorEquippedRoomsAlertHtml = (b) => {
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
-// Health check
-app.get('/health', (_, res) => res.json({ status: 'ok', app: APP_NAME }));
+// Health check (both /health for local dev and /api/health for Vercel serverless routing)
+app.get(['/health', '/api/health'], (_, res) => res.json({ status: 'ok', app: APP_NAME }));
 
 // ─── Strict Read-Only Gantt API Key Middleware & Schedule Loaders ────────────
 let _cachedFirestoreKey = { value: null, active: false, fetchedAt: 0 };
@@ -2115,14 +2115,38 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Equipment must be booked at least 3 days in advance.' });
     }
 
-    // Validate equipment time-slot overlap & stock availability when Firebase Admin is configured
+    // Validate room booking overlap + equipment time-slot overlap & stock availability when Firebase Admin is configured
     if (hasFirebaseAdmin()) {
       try {
         const db = getFirestore();
-        const [catalogSnap, dayBookingsSnap] = await Promise.all([
+        const [catalogSnap, dayBookingsSnap, dayRoomBookingsSnap] = await Promise.all([
           db.collection('equipment_catalog').get(),
           db.collection('equipment_bookings').where('date', '==', booking.date).get(),
+          db.collection('bookings').where('date', '==', booking.date).get(),
         ]);
+
+        // 0. Hard-block if the requested classroom/location already has an active overlapping room booking
+        const normLoc = String(booking.location || '').trim().toLowerCase();
+        if (normLoc && dayRoomBookingsSnap?.docs?.length > 0) {
+          for (const roomDoc of dayRoomBookingsSnap.docs) {
+            const rb = roomDoc.data() || {};
+            if (rb.status === 'Rejected' || rb.status === 'Cancelled') continue;
+            if (!rb.startTime || !rb.endTime || !timesOverlap(booking.startTime, booking.endTime, rb.startTime, rb.endTime)) {
+              continue;
+            }
+            const rbBuildingShort = normalizeBuilding(rb.building || '').toLowerCase();
+            const rbRoom = String(rb.room || '').trim().toLowerCase();
+            const candidateFull = `${rbBuildingShort} - ${rbRoom}`;
+            const candidateFullLong = `${String(rb.building || '').trim().toLowerCase()} - ${rbRoom}`;
+            if (normLoc === candidateFull || normLoc === candidateFullLong || (rbRoom && normLoc === rbRoom)) {
+              const bookedBy = rb.bookedFor || rb.inPersonLecturers || rb.userEmail || 'another user';
+              return res.status(409).json({
+                ok: false,
+                error: `Cannot request equipment for ${booking.location} — this classroom is already booked by ${bookedBy} (${rb.startTime}–${rb.endTime}) on ${booking.date}. Please select another location or time slot.`,
+              });
+            }
+          }
+        }
 
         const stockById = new Map();
         const stockByName = new Map();
@@ -2139,7 +2163,6 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
         const bookedById = new Map();
         const bookedByName = new Map();
         const venueOverlapConflicts = [];
-        const normLoc = String(booking.location || '').trim().toLowerCase();
 
         dayBookingsSnap.docs.forEach((doc) => {
           if (doc.id === booking.id) return;

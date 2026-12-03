@@ -185,14 +185,17 @@ export const WelcomeOverlay = () => {
         ? getFirstName(user.displayName, user.email)
         : 'Admin';
 
-    setDisplayName(name);
-    setFadingOut(false);
-    setVisible(true);
+    const startTimer = setTimeout(() => {
+      setDisplayName(name);
+      setFadingOut(false);
+      setVisible(true);
+    }, 0);
 
     const fadeTimer = setTimeout(() => setFadingOut(true), 1750);
     const hideTimer = setTimeout(() => setVisible(false), 2250);
 
     return () => {
+      clearTimeout(startTimer);
       clearTimeout(fadeTimer);
       clearTimeout(hideTimer);
     };

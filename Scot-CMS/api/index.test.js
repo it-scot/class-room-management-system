@@ -67,10 +67,20 @@ process.env.GANTT_PUBLIC_API_KEY = 'scot_gantt_test_secret_key_12345';
 app.setTransporter({ sendMail: sendMailMock });
 
 describe('SCOT Facility Management System — Backend API Tests', () => {
-  it('GET /health should return status ok and app name', async () => {
-    const res = await request(app).get('/health');
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'ok', app: 'SCOT Facility Management System' });
+  it('GET /health and GET /api/health should return status ok and app name', async () => {
+    const res1 = await request(app).get('/health');
+    expect(res1.status).toBe(200);
+    expect(res1.body).toEqual({ status: 'ok', app: 'SCOT Facility Management System' });
+
+    const res2 = await request(app).get('/api/health');
+    expect(res2.status).toBe(200);
+    expect(res2.body).toEqual({ status: 'ok', app: 'SCOT Facility Management System' });
+  });
+
+  it('GET /api/stats returns 500 when Google Sheet is not configured', async () => {
+    const res = await request(app).get('/api/stats');
+    expect(res.status).toBe(500);
+    expect(res.body.error).toBeTruthy();
   });
 
   it('GET /api/gantt/schedule should reject requests without a valid API key (401)', async () => {
@@ -528,6 +538,39 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(okRes.status).toBe(200);
       expect(okRes.body.ok).toBe(true);
       expect(okRes.body.registered).toBe(true);
+    });
+
+    it('GET /api/gantt/push/status and POST /api/gantt/push/test enforce auth and return structured responses', async () => {
+      const unauthStatus = await request(app).get('/api/gantt/push/status');
+      expect(unauthStatus.status).toBe(401);
+
+      const statusRes = await request(app)
+        .get('/api/gantt/push/status')
+        .set('x-scot-app', 'scot-live-schedule');
+      expect(statusRes.status).toBe(200);
+      expect(statusRes.body.ok).toBe(true);
+
+      const unauthTest = await request(app).post('/api/gantt/push/test').send({});
+      expect(unauthTest.status).toBe(401);
+
+      const testRes = await request(app)
+        .post('/api/gantt/push/test')
+        .set('x-scot-app', 'scot-live-schedule')
+        .send({ title: 'Test Ping', body: 'Checking push channel' });
+      expect(testRes.status).toBe(200);
+      expect(testRes.body.ok).toBe(true);
+    });
+
+    it('POST /api/equipment-bookings/new rejects missing required fields with 400 and POST /api/equipment-bookings/status rejects missing fields with 400', async () => {
+      const badNew = await request(app)
+        .post('/api/equipment-bookings/new')
+        .send({ id: 'eq_missing' });
+      expect(badNew.status).toBe(400);
+
+      const badStatus = await request(app)
+        .post('/api/equipment-bookings/status')
+        .send({ id: 'eq_missing' });
+      expect(badStatus.status).toBe(400);
     });
   });
 });

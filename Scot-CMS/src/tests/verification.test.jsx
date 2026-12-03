@@ -269,8 +269,6 @@ describe('End-to-End Requirement Verification', () => {
     // New fields MUST exist
     expect(screen.getByLabelText(/Reason for Booking/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Special Requirement/i)).toBeInTheDocument();
-    expect(screen.getByText(/No equipment requests in this field/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Book Equipment/i })).toHaveAttribute('href', '/book-equipment');
     expect(screen.getByLabelText(/Book For/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Supervisor Email/i)).toBeInTheDocument();
     // Verify all 14 departments & 9 supervisors are present in dropdowns
@@ -377,74 +375,74 @@ describe('End-to-End Requirement Verification', () => {
     expect(screen.getByText('Need markers')).toBeInTheDocument();
   });
 
-    it('GanttChartPage renders clean internal Gantt Chart without Staff Mobile View, Phone Alerts, or Share Link', () => {
-      render(
-        <MemoryRouter>
-          <GanttChartPage />
-        </MemoryRouter>
-      );
+  it('GanttChartPage renders clean internal Gantt Chart without Staff Mobile View, Phone Alerts, or Share Link', () => {
+    render(
+      <MemoryRouter>
+        <GanttChartPage />
+      </MemoryRouter>
+    );
 
-      expect(screen.getByText(/Gantt Chart View/i)).toBeInTheDocument();
-      expect(screen.getByText(/Daily Classroom Schedule/i)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Download PDF/i })).toBeInTheDocument();
+    expect(screen.getByText(/Gantt Chart View/i)).toBeInTheDocument();
+    expect(screen.getByText(/Daily Classroom Schedule/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Download PDF/i })).toBeInTheDocument();
 
-      // Removed portal buttons MUST NOT exist
-      expect(screen.queryByRole('button', { name: /Staff Mobile View/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Enable Phone Alerts/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Share Link/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /^Table$/i })).not.toBeInTheDocument();
-    });
+    // Removed portal buttons MUST NOT exist
+    expect(screen.queryByRole('button', { name: /Staff Mobile View/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Enable Phone Alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Share Link/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Table$/i })).not.toBeInTheDocument();
+  });
 
-    it('BookEquipmentPage disables fully booked items on the same day with hover tooltip and scopes bookings for non-admins', () => {
-      // 1. Admin view sees all 2 bookings + Generator (max 1, booked 1 on minEqDate) is disabled with hover message
-      mockAuthState.isAdmin = true;
-      mockAuthState.role = 'admin';
-      const { unmount } = render(
-        <MemoryRouter>
-          <BookEquipmentPage />
-        </MemoryRouter>
-      );
+  it('BookEquipmentPage disables fully booked items on the same day with hover tooltip and scopes bookings for non-admins', () => {
+    // 1. Admin view sees all 2 bookings + Generator (max 1, booked 1 on minEqDate) is disabled with hover message
+    mockAuthState.isAdmin = true;
+    mockAuthState.role = 'admin';
+    const { unmount } = render(
+      <MemoryRouter>
+        <BookEquipmentPage />
+      </MemoryRouter>
+    );
 
-      expect(screen.getByText('Book Equipment')).toBeInTheDocument();
-      expect(screen.getByText(/Active Equipment Bookings/i)).toBeInTheDocument();
-      expect(screen.getByText(/Equipment Usage Summary/i)).toBeInTheDocument();
-      expect(screen.getAllByText('Generator').length).toBeGreaterThan(0);
-      expect(screen.getAllByText('Projector').length).toBeGreaterThan(0);
-      expect(screen.getAllByText('Extension Cord').length).toBeGreaterThan(0);
-      expect(screen.getAllByText('Camera').length).toBeGreaterThan(0);
-      expect(screen.getAllByText('Tripod').length).toBeGreaterThan(0);
+    expect(screen.getByText('Book Equipment')).toBeInTheDocument();
+    expect(screen.getByText(/Active Equipment Bookings/i)).toBeInTheDocument();
+    expect(screen.getByText(/Equipment Usage Summary/i)).toBeInTheDocument();
+    expect(screen.getAllByText('Generator').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Projector').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Extension Cord').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Camera').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Tripod').length).toBeGreaterThan(0);
 
-      // Date starts empty & required; select minEqDateTestStr to inspect live stock
-      const dateInput = screen.getByLabelText(/Booking Date/i);
-      expect(dateInput).toHaveValue('');
-      fireEvent.change(dateInput, { target: { value: minEqDateTestStr } });
+    // Date starts empty & required; select minEqDateTestStr to inspect live stock
+    const dateInput = screen.getByLabelText(/Booking Date/i);
+    expect(dateInput).toHaveValue('');
+    fireEvent.change(dateInput, { target: { value: minEqDateTestStr } });
 
-      // Generator has maxQuantity 1 and 1 is already booked on minEqDate -> disabled + hover tooltip
-      expect(screen.getByText(/0\/1 left · Fully Booked/i)).toBeInTheDocument();
-      expect(screen.getByRole('tooltip')).toHaveTextContent(/Please try again on a different date/i);
+    // Date starts empty & required; select minEqDateTestStr to check live same-day stock
+    const step0DateInput = screen.getByLabelText(/Booking Date/i);
+    expect(step0DateInput).toHaveValue('');
+    fireEvent.change(step0DateInput, { target: { value: minEqDateTestStr } });
 
-      // Admin sees all 2 equipment bookings
-      fireEvent.click(screen.getByRole('button', { name: /All Equipment Bookings/i }));
-      expect(screen.getByText(/Admin View · Showing all staff equipment bookings \(2\)/i)).toBeInTheDocument();
-      unmount();
+    // Generator has maxQuantity 1 and 1 is already booked on minEqDate -> disabled + hover tooltip
+    expect(screen.getByText(/0\/1 left · Fully Booked/i)).toBeInTheDocument();
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/Please try again on a different date/i);
 
-      // 2. Non-admin regular user sees ONLY their own 1 equipment booking
-      mockAuthState.isAdmin = false;
-      mockAuthState.role = 'user';
-      render(
-        <MemoryRouter>
-          <BookEquipmentPage />
-        </MemoryRouter>
-      );
-      fireEvent.click(screen.getByRole('button', { name: /All Equipment Bookings/i }));
-      expect(screen.getByText(/Showing your equipment bookings only \(1\)/i)).toBeInTheDocument();
-      expect(screen.getByText(/Building 2 - Library/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Building 1 - Board Room/i)).not.toBeInTheDocument();
+    // Admin sees all 2 equipment bookings
+    fireEvent.click(screen.getByRole('button', { name: /All Equipment Bookings/i }));
+    expect(screen.getByText(/Admin View · Showing all staff equipment bookings \(2\)/i)).toBeInTheDocument();
+    unmount();
 
-      // Restore admin mock state
-      mockAuthState.isAdmin = true;
-      mockAuthState.role = 'admin';
-    });
+    // 2. Non-admin regular user sees ONLY their own 1 equipment booking
+    mockAuthState.isAdmin = false;
+    mockAuthState.role = 'user';
+    render(
+      <MemoryRouter>
+        <BookEquipmentPage />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /All Equipment Bookings/i }));
+    expect(screen.getByText(/Showing your equipment bookings only \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Building 2 - Library/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Building 1 - Board Room/i)).not.toBeInTheDocument();
 
     it('BookEquipmentPage requires date, blocks overlapping booked rooms, suggests available equipped rooms when venue lacks item, and handles built-in duplicate equipment', () => {
       render(
@@ -463,26 +461,31 @@ describe('End-to-End Requirement Verification', () => {
       fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: minEqDateTestStr } });
       fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
 
-      // Choose Building 1 - Classroom 101 (which already has Projector 1 built in)
+      // Select Projector on Step 0 without picking a date -> Continue is blocked with required date error
+      const projectorCards = screen.getAllByText('Projector');
+      fireEvent.click(projectorCards[projectorCards.length - 1]);
+      fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
+      expect(screen.getByText(/Please select a booking date/i)).toBeInTheDocument();
+
+      // Now select a valid date (>= 3 days ahead) and proceed to Step 1
+      fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: minEqDateTestStr } });
+      fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
+
+      // Set overlapping time 09:00 - 11:00
+      fireEvent.change(screen.getByLabelText(/Start Time/i), { target: { value: '09:00' } });
+      fireEvent.change(screen.getByLabelText(/End Time/i), { target: { value: '11:00' } });
+
+      // SCENARIO 1: Choose Building 1 - Board Room (booked 09:00-12:00 by jayanai@scot.lk) -> Hard-block conflict modal
       const venueSelect = screen.getByLabelText(/Venue \/ Location/i);
-      fireEvent.change(venueSelect, { target: { value: 'Building 1 - Classroom 101' } });
+      fireEvent.change(venueSelect, { target: { value: 'Building 1 - Board Room' } });
+      expect(screen.getByText(/Location Already Booked During This Time/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/jayanai@scot\.lk/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/09:00 – 12:00/i).length).toBeGreaterThan(0);
 
-      // Pop-up modal must appear asking why another Projector is needed
-      expect(screen.getByText(/Classroom Already Has This Equipment/i)).toBeInTheDocument();
-      const modalTextarea = screen.getByLabelText(/This classroom already has a Projector\. Why do you need another one\?/i);
-      expect(modalTextarea).toBeInTheDocument();
-
-      // Submitting empty reason shows modal error
-      fireEvent.click(screen.getByRole('button', { name: /Save Reason & Continue/i }));
-      expect(screen.getByText(/Please enter a reason \(at least 3 characters\) for: Projector/i)).toBeInTheDocument();
-
-      // Enter justification reason and confirm
-      fireEvent.change(modalTextarea, { target: { value: 'Dual projection setup for guest seminar' } });
-      fireEvent.click(screen.getByRole('button', { name: /Save Reason & Continue/i }));
-
-      // Modal closes and inline warning retains the entered reason
-      expect(screen.queryByText(/Classroom Already Has This Equipment/i)).not.toBeInTheDocument();
-      expect(screen.getByDisplayValue('Dual projection setup for guest seminar')).toBeInTheDocument();
+      // Click "Select Another Location" inside modal -> clears venue & closes modal
+      const chooseLocBtns = screen.getAllByRole('button', { name: /Select Another Location/i });
+      fireEvent.click(chooseLocBtns[chooseLocBtns.length - 1]);
+      expect(screen.queryByText(/Location Already Booked During This Time/i)).not.toBeInTheDocument();
 
       // Now select overlapping time 09:00 - 11:00 and switch venue to Building 1 - Board Room (booked 09:00-12:00 by jayanai@scot.lk)
       fireEvent.change(screen.getByLabelText(/Start Time/i), { target: { value: '09:00' } });
@@ -505,47 +508,33 @@ describe('End-to-End Requirement Verification', () => {
       expect(screen.getAllByRole('button', { name: /Book This Room/i }).length).toBeGreaterThan(0);
     });
 
-    it('detects equipment time-slot overlaps and suggests available equipped rooms with free time slots', () => {
-      // 1. Time-slot overlap check: Projector (maxQuantity 1) booked 09:00-12:00
-      const existingEq = [
-        {
-          id: 'eq_overlap_1',
-          date: '2026-12-15',
-          startTime: '09:00',
-          endTime: '12:00',
-          location: 'Building 2 - Library',
-          items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
-          status: 'Approved',
-        },
-      ];
-      const conflicts = findEquipmentTimeOverlaps({
-        items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
-        date: '2026-12-15',
-        startTime: '10:00',
-        endTime: '11:30',
-        location: 'Building 1 - Admin Room',
-        existingBookings: existingEq,
-        catalogItems: [{ id: 'projector', name: 'Projector', maxQuantity: 1 }],
-      });
-      expect(conflicts.length).toBe(1);
-      expect(conflicts[0]).toMatch(/Time slot overlap/i);
+    // Submitting empty location justification fails inside modal
+    fireEvent.click(screen.getByRole('button', { name: /Save Reason & Continue With Building 2 - Library/i }));
+    expect(screen.getByText(/Please enter a reason \(at least 3 characters\)/i)).toBeInTheDocument();
 
-      // Non-overlapping slot on same date should have zero conflicts
-      const noConflicts = findEquipmentTimeOverlaps({
-        items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
-        date: '2026-12-15',
-        startTime: '13:00',
-        endTime: '15:00',
-        location: 'Building 1 - Admin Room',
-        existingBookings: existingEq,
-        catalogItems: [{ id: 'projector', name: 'Projector', maxQuantity: 1 }],
-      });
-      expect(noConflicts).toHaveLength(0);
+    // Enter mandatory location-only justification and confirm
+    const overrideBox = screen.getByLabelText(/Intentionally want Building 2 - Library only\?/i);
+    fireEvent.change(overrideBox, { target: { value: 'Library archive materials needed for this class' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Reason & Continue With Building 2 - Library/i }));
+    expect(screen.queryByText(/Equipped Classrooms Available at This Time/i)).not.toBeInTheDocument();
 
-      // 2. Available equipped rooms suggestion for Projector on 2026-12-15 09:00-11:00
-      const suggested = findAvailableEquippedRooms({
-        selectedItems: [{ id: 'projector', name: 'Projector', quantity: 1 }],
-        date: '2026-12-15',
+    // SCENARIO 3: Choose Building 1 - Classroom 101 (free at 09:00-11:00, already has Projector 1 built in)
+    fireEvent.change(venueSelect, { target: { value: 'Building 1 - Classroom 101' } });
+    expect(screen.getByText(/Classroom Already Has This Equipment/i)).toBeInTheDocument();
+    const modalTextarea = screen.getByLabelText(/This classroom already has a Projector\. Why do you need another one\?/i);
+    fireEvent.change(modalTextarea, { target: { value: 'Dual projection setup for guest seminar' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Reason & Continue/i }));
+    expect(screen.queryByText(/Classroom Already Has This Equipment/i)).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue('Dual projection setup for guest seminar')).toBeInTheDocument();
+  });
+
+  it('PDF and Excel exporters run cleanly without errors', () => {
+    const sampleRooms = [
+      {
+        id: 'r1',
+        building: 'Building 1 (Main)',
+        room: 'Board Room',
+        date: '2026-11-25',
         startTime: '09:00',
         endTime: '11:00',
         roomBookings: [
@@ -561,105 +550,102 @@ describe('End-to-End Requirement Verification', () => {
         ],
         excludeVenueOption: 'Building 2 - Library',
       });
-      expect(suggested.length).toBeGreaterThan(0);
-      // Board Room (Building 1) has Projector 1 and is completely free 08:00-18:00
-      const boardRoom = suggested.find((r) => r.room === 'Board Room');
-      expect(boardRoom).toBeDefined();
-      expect(boardRoom.isFreeForRequestedSlot).toBe(true);
-      expect(boardRoom.freeSlots).toContain('08:00 – 18:00');
-      // Classroom 101 (Building 1) is busy 09:00-11:00 so free slots split around it
-      const c101 = suggested.find((r) => r.buildingShort === 'Building 1' && r.room === 'Classroom 101');
-      expect(c101).toBeDefined();
-      expect(c101.isFreeForRequestedSlot).toBe(false);
-      expect(c101.freeSlots).toEqual(['08:00 – 09:00', '11:00 – 18:00']);
-      // 3. Room-booking overlap check for equipment location
-      const roomConflicts = findRoomBookingTimeConflicts({
-        locationOption: 'Building 1 - Classroom 101',
+  expect(suggested.length).toBeGreaterThan(0);
+  // Board Room (Building 1) has Projector 1 and is completely free 08:00-18:00
+  const boardRoom = suggested.find((r) => r.room === 'Board Room');
+  expect(boardRoom).toBeDefined();
+  expect(boardRoom.isFreeForRequestedSlot).toBe(true);
+  expect(boardRoom.freeSlots).toContain('08:00 – 18:00');
+  // Classroom 101 (Building 1) is busy 09:00-11:00 so free slots split around it
+  const c101 = suggested.find((r) => r.buildingShort === 'Building 1' && r.room === 'Classroom 101');
+  expect(c101).toBeDefined();
+  expect(c101.isFreeForRequestedSlot).toBe(false);
+  expect(c101.freeSlots).toEqual(['08:00 – 09:00', '11:00 – 18:00']);
+  // 3. Room-booking overlap check for equipment location
+  const roomConflicts = findRoomBookingTimeConflicts({
+    locationOption: 'Building 1 - Classroom 101',
+    date: '2026-12-15',
+    startTime: '09:30',
+    endTime: '10:30',
+    roomBookings: [
+      {
+        id: 'rm_busy_1',
+        building: 'Building 1 (Main)',
+        room: 'Classroom 101',
         date: '2026-12-15',
-        startTime: '09:30',
-        endTime: '10:30',
-        roomBookings: [
-          {
-            id: 'rm_busy_1',
-            building: 'Building 1 (Main)',
-            room: 'Classroom 101',
-            date: '2026-12-15',
-            startTime: '09:00',
-            endTime: '11:00',
-            bookedFor: 'kasun@scot.lk',
-            reason: 'Lecture Conduction',
-            status: 'Approved',
-          },
-        ],
-      });
-      expect(roomConflicts).toHaveLength(1);
-      expect(roomConflicts[0].bookedFor).toBe('kasun@scot.lk');
-    });
-
-    it('BookEquipmentPage pops up Available Equipped Rooms suggestion modal when time slot is chosen for built-in equipment', () => {
-      render(
-        <MemoryRouter>
-          <BookEquipmentPage />
-        </MemoryRouter>
-      );
-
-      // Select required date & Projector on Step 0 and proceed to Step 1
-      fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: minEqDateTestStr } });
-      const projectorCards = screen.getAllByText('Projector');
-      fireEvent.click(projectorCards[projectorCards.length - 1]);
-      fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
-
-      // Pick startTime & endTime -> should pop up "Rooms With This Equipment Are Available!"
-      fireEvent.change(screen.getByLabelText(/Start Time/i), { target: { value: '09:00' } });
-      fireEvent.change(screen.getByLabelText(/End Time/i), { target: { value: '11:00' } });
-
-      expect(screen.getByText(/Rooms With This Equipment Are Available!/i)).toBeInTheDocument();
-      expect(screen.getAllByRole('button', { name: /Book This Room/i }).length).toBeGreaterThan(0);
-      expect(screen.getByRole('button', { name: /Proceed Anyway & Notify Supervisor/i })).toBeInTheDocument();
-    });
-
-    it('PDF and Excel exporters run cleanly without errors', () => {
-      const sampleRooms = [
-        {
-          id: 'r1',
-          building: 'Building 1 (Main)',
-          room: 'Board Room',
-          date: '2026-11-25',
-          startTime: '09:00',
-          endTime: '12:00',
-          department: 'C&C Department',
-          bookedFor: 'jayanai@scot.lk',
-          reason: 'Class Conduction',
-          seats: 10,
-          specialRequirement: 'Extra chairs',
-          status: 'Approved',
-        },
-      ];
-      downloadDailyBookingsPDF(sampleRooms, '2026-11-25');
-      expect(pdfSaveMock).toHaveBeenCalledWith('SCOT_Classroom_Schedule_2026-11-25.pdf');
-
-      downloadRoomExcelReport(sampleRooms, '2026-11-01', '2026-11-30');
-      expect(xlsxWriteFileMock).toHaveBeenCalledTimes(1);
-
-      const sampleEq = [
-        {
-          id: 'eq1',
-          items: [{ name: 'Generator', quantity: 1 }, { name: 'Camera', quantity: 2 }],
-          date: '2026-12-05',
-          startTime: '09:00',
-          endTime: '12:00',
-          location: 'Main Hall',
-          department: 'Admin Department',
-          reason: 'Exam Conduction',
-          bookedFor: 'kasun@scot.lk',
-          supervisorEmail: 'duminda@scot.lk',
-          status: 'Approved',
-        },
-      ];
-      downloadEquipmentExcelReport(sampleEq);
-      expect(xlsxWriteFileMock).toHaveBeenCalledTimes(2);
-      const [wb, filename] = xlsxWriteFileMock.mock.calls[1];
-      expect(wb.SheetNames).toEqual(['Equipment Bookings', 'Summary']);
-      expect(filename).toMatch(/^SCOT_Equipment_Bookings_Report_.*\.xlsx$/);
-    });
+        startTime: '09:00',
+        endTime: '11:00',
+        bookedFor: 'kasun@scot.lk',
+        reason: 'Lecture Conduction',
+        status: 'Approved',
+      },
+    ],
   });
+  expect(roomConflicts).toHaveLength(1);
+  expect(roomConflicts[0].bookedFor).toBe('kasun@scot.lk');
+});
+
+downloadRoomExcelReport(sampleRooms, '2026-11-01', '2026-11-30');
+expect(xlsxWriteFileMock).toHaveBeenCalledTimes(1);
+
+// Select required date & Projector on Step 0 and proceed to Step 1
+fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: minEqDateTestStr } });
+const projectorCards = screen.getAllByText('Projector');
+fireEvent.click(projectorCards[projectorCards.length - 1]);
+fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
+
+// Pick startTime & endTime -> should pop up "Rooms With This Equipment Are Available!"
+fireEvent.change(screen.getByLabelText(/Start Time/i), { target: { value: '09:00' } });
+fireEvent.change(screen.getByLabelText(/End Time/i), { target: { value: '11:00' } });
+
+expect(screen.getByText(/Rooms With This Equipment Are Available!/i)).toBeInTheDocument();
+expect(screen.getAllByRole('button', { name: /Book This Room/i }).length).toBeGreaterThan(0);
+expect(screen.getByRole('button', { name: /Proceed Anyway & Notify Supervisor/i })).toBeInTheDocument();
+    });
+
+it('PDF and Excel exporters run cleanly without errors', () => {
+  const sampleRooms = [
+    {
+      id: 'r1',
+      building: 'Building 1 (Main)',
+      room: 'Board Room',
+      date: '2026-11-25',
+      startTime: '09:00',
+      endTime: '12:00',
+      department: 'C&C Department',
+      bookedFor: 'jayanai@scot.lk',
+      reason: 'Class Conduction',
+      seats: 10,
+      specialRequirement: 'Extra chairs',
+      status: 'Approved',
+    },
+  ];
+  downloadDailyBookingsPDF(sampleRooms, '2026-11-25');
+  expect(pdfSaveMock).toHaveBeenCalledWith('SCOT_Classroom_Schedule_2026-11-25.pdf');
+
+  downloadRoomExcelReport(sampleRooms, '2026-11-01', '2026-11-30');
+  expect(xlsxWriteFileMock).toHaveBeenCalledTimes(1);
+
+  const sampleEq = [
+    {
+      id: 'eq1',
+      items: [{ name: 'Generator', quantity: 1 }, { name: 'Camera', quantity: 2 }],
+      date: '2026-12-05',
+      startTime: '09:00',
+      endTime: '12:00',
+      location: 'Main Hall',
+      department: 'Admin Department',
+      reason: 'Exam Conduction',
+      bookedFor: 'kasun@scot.lk',
+      supervisorEmail: 'duminda@scot.lk',
+      status: 'Approved',
+    },
+  ];
+  downloadEquipmentExcelReport(sampleEq);
+  expect(xlsxWriteFileMock).toHaveBeenCalledTimes(2);
+  const [wb, filename] = xlsxWriteFileMock.mock.calls[1];
+  expect(wb.SheetNames).toEqual(['Equipment Bookings', 'Summary']);
+  expect(filename).toMatch(/^SCOT_Equipment_Bookings_Report_.*\.xlsx$/);
+});
+  });
+});

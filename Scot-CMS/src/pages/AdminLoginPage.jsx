@@ -20,7 +20,10 @@ const AdminLoginPage = ({ onLoginSuccess }) => {
       'menura@scot.lk'
     ];
 
-    if (allowedAdmins.includes(username) && password === username) {
+    const normalizedUser = username.trim().toLowerCase();
+    const normalizedPass = password.trim().toLowerCase();
+
+    if (allowedAdmins.includes(normalizedUser) && normalizedPass === normalizedUser) {
       sessionStorage.setItem('scot_admin_auth', 'true');
       triggerWelcomeSplash('Admin');
       toast.success('Admin authenticated successfully');

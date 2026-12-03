@@ -2346,16 +2346,33 @@ const BookEquipmentPage = () => {
         </div>
       </Modal>
 
-      <ConfirmDialog
-        isOpen={!!toCancel}
-        onClose={() => setToCancel(null)}
-        onConfirm={handleCancelBooking}
-        loading={cancelling}
-        title="Cancel Equipment Booking"
-        message="Are you sure you want to cancel this equipment booking?"
-        confirmLabel="Yes, Cancel"
-        danger
-      />
+      {(() => {
+        const cancelTarget = allBookings.find((b) => b.id === toCancel) || null;
+        return (
+          <ConfirmDialog
+            isOpen={!!toCancel}
+            onClose={() => setToCancel(null)}
+            onConfirm={handleCancelBooking}
+            loading={cancelling}
+            title="Cancel Equipment Booking"
+            message="Are you sure you want to cancel this equipment booking? The items will immediately be released for other staff."
+            confirmLabel="Yes, Cancel"
+            danger
+          >
+            {cancelTarget && (
+              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3 text-xs text-slate-300 space-y-1">
+                <p className="font-semibold text-white">{cancelTarget.itemsSummary}</p>
+                <p className="text-slate-400">
+                  {formatDate(cancelTarget.date)} · {cancelTarget.startTime} – {cancelTarget.endTime}
+                </p>
+                {cancelTarget.location && (
+                  <p className="text-slate-400">Venue: {cancelTarget.location}</p>
+                )}
+              </div>
+            )}
+          </ConfirmDialog>
+        );
+      })()}
     </div>
   );
 };

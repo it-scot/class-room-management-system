@@ -37,6 +37,7 @@ import {
 import Badge from '../components/common/Badge';
 import Spinner from '../components/common/Spinner';
 import Modal from '../components/common/Modal';
+import ConfirmDialog from '../components/common/ConfirmDialog';
 import EmptyState from '../components/common/EmptyState';
 import { formatDate, todayStr } from '../utils/dateHelpers';
 import { BOOKING_STATUS } from '../utils/constants';
@@ -109,6 +110,7 @@ const AdminPanel = () => {
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [catalogForm, setCatalogForm] = useState(EMPTY_CATALOG_FORM);
   const [catalogSaving, setCatalogSaving] = useState(false);
+  const [catalogToDelete, setCatalogToDelete] = useState(null);
 
   // Modal state
   const [actionModal, setActionModal] = useState({ isOpen: false, bookingId: null, status: null, type: 'room' });
@@ -317,12 +319,18 @@ const AdminPanel = () => {
     }
   };
 
-  const handleDeleteCatalogItem = async (item) => {
-    if (!window.confirm(`Remove "${item.name}" from the Book Equipment catalog?`)) return;
+  const handleDeleteCatalogItem = (item) => {
+    setCatalogToDelete(item);
+  };
+
+  const confirmDeleteCatalogItem = async () => {
+    const item = catalogToDelete;
+    if (!item) return;
     setUpdating((u) => ({ ...u, [`cat-${item.id}`]: true }));
     try {
       await removeEquipmentCatalogItem(item.id, user?.email || 'admin@scot.lk');
       toast.success(`Removed "${item.name}" from catalog.`);
+      setCatalogToDelete(null);
     } catch (err) {
       console.error('[Catalog Remove]', err);
       toast.error('Failed to remove equipment.');
@@ -1169,6 +1177,9 @@ const AdminPanel = () => {
                         {b.duplicateEquipmentNote && (
                           <p className="text-xs text-orange-300 mt-0.5">Extra Eq. Reason: {b.duplicateEquipmentNote}</p>
                         )}
+                        {b.skippedAvailableRoomsReason && (
+                          <p className="text-xs text-sky-300 mt-0.5">Location-Only Reason: {b.skippedAvailableRoomsReason}</p>
+                        )}
                         {b.specialRequirement && (
                           <p className="text-xs text-amber-400 mt-0.5">Note: {b.specialRequirement}</p>
                         )}
@@ -1220,6 +1231,9 @@ const AdminPanel = () => {
                   <p className="text-xs text-slate-400">{b.location} · {b.department}</p>
                   <p className="text-xs text-emerald-300">Book For: {b.bookedFor || b.userEmail}</p>
                   <p className="text-xs text-slate-400">{formatDate(b.date)} · {b.startTime}–{b.endTime}</p>
+                  {b.skippedAvailableRoomsReason && (
+                    <p className="text-xs text-sky-300">Location-Only Reason: {b.skippedAvailableRoomsReason}</p>
+                  )}
                   <div className="flex gap-2 pt-1">
                     {b.status !== BOOKING_STATUS.APPROVED && (
                       <button onClick={() => confirmAction(b.id, BOOKING_STATUS.APPROVED, 'equipment')} disabled={updating[b.id]} className="btn-success btn-sm flex-1">
@@ -1367,6 +1381,26 @@ const AdminPanel = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        isOpen={!!catalogToDelete}
+        onClose={() => setCatalogToDelete(null)}
+        onConfirm={confirmDeleteCatalogItem}
+        loading={catalogToDelete ? !!updating[`cat-${catalogToDelete.id}`] : false}
+        title="Remove Equipment Item"
+        message={`Are you sure you want to remove "${catalogToDelete?.name || ''}" from the Book Equipment catalog?`}
+        confirmLabel="Yes, Remove"
+        danger
+      >
+        {catalogToDelete && (
+          <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3 text-xs text-slate-300 space-y-0.5">
+            <p className="font-semibold text-white">{catalogToDelete.name}</p>
+            <p className="text-slate-400">
+              {catalogToDelete.category} · Stock Qty: {catalogToDelete.maxQuantity}
+            </p>
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   );
 };
