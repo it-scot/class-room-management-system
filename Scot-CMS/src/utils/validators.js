@@ -8,7 +8,13 @@ import {
   timesOverlap,
   toMinutes,
 } from './dateHelpers';
-import { ALLOWED_DOMAIN, MIN_SEATS, getRoomDetails, findRoomEquipmentOverlaps } from './constants';
+import {
+  ALLOWED_DOMAIN,
+  MIN_SEATS,
+  getRoomDetails,
+  findRoomEquipmentOverlaps,
+  isGeneratorOnlyItems,
+} from './constants';
 
 /**
  * Validate email belongs to allowed @scot.lk domain with basic email format.
@@ -164,7 +170,9 @@ export const validateEquipmentBooking = ({
     errors.endTime = 'End time must be after start time.';
   }
 
-  if (!department) {
+  const generatorOnly = isGeneratorOnlyItems(items);
+
+  if (!generatorOnly && !department) {
     errors.department = 'Please select a department.';
   }
 

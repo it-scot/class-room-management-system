@@ -630,7 +630,20 @@ export const SUPERVISOR_EMAILS = [
   'prbash@scot.lk',
   'yohan@scot.lk',
   'ishan.madhuranga@scot.lk',
+  'sheran@scot.lk',
 ];
+
+/**
+ * Returns true when the selected equipment list consists solely of the campus Generator.
+ */
+export const isGeneratorOnlyItems = (items = []) =>
+  Array.isArray(items) &&
+  items.length > 0 &&
+  items.every((item) => {
+    const id = String(item?.id || '').trim().toLowerCase();
+    const name = String(item?.name || '').trim().toLowerCase();
+    return id === 'generator' || name === 'generator';
+  });
 
 // Equipment catalog for Book Equipment tab
 export const EQUIPMENT_ITEMS = [

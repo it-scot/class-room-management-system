@@ -624,6 +624,55 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
     expect(screen.getByText(/Review Equipment Booking/i)).toBeInTheDocument();
   });
 
+  it('BookEquipmentPage renders simplified Generator-only form (Time, Building 1 only Location, Reason, Special Req, Book For, Supervisor with sheran@scot.lk, no Department) and submits cleanly', async () => {
+    render(
+      <MemoryRouter>
+        <BookEquipmentPage />
+      </MemoryRouter>
+    );
+
+    // Step 0: Pick date (>= 3 days ahead) and Generator only
+    fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: futureEqDateStr } });
+    const genCards = screen.getAllByText('Generator');
+    fireEvent.click(genCards[genCards.length - 1]);
+    fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
+
+    // Step 1: Generator Booking Details — NO Department, Location dropdown has ONLY "Building 1"
+    expect(screen.getByText('Generator Booking Details')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Select Department/i)).not.toBeInTheDocument();
+
+    const locSelect = screen.getByLabelText(/^Location \*$/i);
+    expect(locSelect).toHaveValue('Building 1');
+    expect(within(locSelect).getAllByRole('option')).toHaveLength(1);
+    expect(within(locSelect).getByRole('option', { name: 'Building 1' })).toBeInTheDocument();
+
+    // Fill Time, Reason, Special Requirement, Book For, and Supervisor (sheran@scot.lk)
+    fireEvent.change(screen.getByLabelText(/Start Time \*/i), { target: { value: '09:00' } });
+    fireEvent.change(screen.getByLabelText(/End Time \*/i), { target: { value: '12:00' } });
+    fireEvent.change(screen.getByLabelText(/Reason for Booking \*/i), { target: { value: 'Exam Conduction' } });
+    fireEvent.change(screen.getByLabelText(/Special Requirement/i), { target: { value: 'Start 15 mins early' } });
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Myself/i }));
+    fireEvent.change(screen.getByLabelText(/Supervisor Email \*/i), { target: { value: 'sheran@scot.lk' } });
+
+    // Review & Submit
+    fireEvent.click(screen.getByRole('button', { name: /Review →/i }));
+    expect(screen.getByText(/Review Equipment Booking/i)).toBeInTheDocument();
+    expect(screen.getByText('Building 1')).toBeInTheDocument();
+    expect(screen.getByText('sheran@scot.lk')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Equipment Booking/i }));
+    await waitFor(() => {
+      expect(mockCreateEquipmentBooking).toHaveBeenCalledWith(
+        expect.objectContaining({
+          location: 'Building 1',
+          department: '',
+          supervisorEmail: 'sheran@scot.lk',
+          specialRequirement: 'Start 15 mins early',
+        })
+      );
+    });
+  });
+
   // ── 6. MY BOOKINGS PAGE (ROOM TAB + EQUIPMENT TAB + CANCEL DIALOGS) ───────
   it('MyBookingsPage cancels both a Room Booking and an Equipment Booking via Portal ConfirmDialog', async () => {
     render(

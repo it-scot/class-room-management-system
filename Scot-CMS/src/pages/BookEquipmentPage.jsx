@@ -36,6 +36,7 @@ import {
   findAvailableEquippedRooms,
   findEquipmentTimeOverlaps,
   findRoomBookingTimeConflicts,
+  isGeneratorOnlyItems,
 } from '../utils/constants';
 import {
   getMinEquipmentBookingDate,
@@ -141,6 +142,12 @@ const BookEquipmentPage = () => {
 
   const update = (fields) => setFormData(prev => ({ ...prev, ...fields }));
   const clearErr = (field) => setErrors(e => { const n = { ...e }; delete n[field]; return n; });
+
+  // Detect simplified Generator-only booking mode
+  const isGeneratorOnlyBooking = useMemo(
+    () => isGeneratorOnlyItems(formData.items),
+    [formData.items]
+  );
 
   // Built-in classroom equipment lookup & overlap detection for selected Venue / Location
   const selectedVenueInfo = useMemo(
@@ -626,8 +633,26 @@ const BookEquipmentPage = () => {
 
     clearErr('date');
     clearErr('items');
+    let nextPatch = {};
+    if (isGeneratorOnlyItems(formData.items)) {
+      nextPatch = {
+        locationOption: 'Building 1',
+        location: 'Building 1',
+        customLocation: '',
+        department: '',
+        availableRoomsOverrideReason: '',
+        duplicateItemReasons: {},
+      };
+      update(nextPatch);
+    } else if (formData.locationOption === 'Building 1') {
+      nextPatch = {
+        locationOption: '',
+        location: '',
+      };
+      update(nextPatch);
+    }
     setStep(1);
-    evaluateBookingConstraints({}, { forceSuggestionPopup: false });
+    evaluateBookingConstraints(nextPatch, { forceSuggestionPopup: false });
   };
 
   const handleProceedToReview = () => {
@@ -1370,9 +1395,13 @@ const BookEquipmentPage = () => {
                 </div>
 
                 <div>
-                  <h2 className="text-xl font-bold text-white mb-1">Equipment Booking Details</h2>
+                  <h2 className="text-xl font-bold text-white mb-1">
+                    {isGeneratorOnlyBooking ? 'Generator Booking Details' : 'Equipment Booking Details'}
+                  </h2>
                   <p className="text-sm text-slate-400">
-                    Start by choosing your venue/location — we&apos;ll immediately show equipped classrooms &amp; open times before you set your schedule.
+                    {isGeneratorOnlyBooking
+                      ? 'Confirm time, Building 1 location, reason, and recipient details.'
+                      : 'Start by choosing your venue/location — we\'ll immediately show equipped classrooms & open times before you set your schedule.'}
                   </p>
                 </div>
 
@@ -1387,6 +1416,107 @@ const BookEquipmentPage = () => {
                   </span>
                 </div>
 
+                {/* GENERATOR-ONLY SIMPLIFIED FORM: Date -> Time -> Location (Building 1) */}
+                {isGeneratorOnlyBooking ? (
+                  <>
+                    {/* Date (already selected 3 days in advance) */}
+                    <div className="input-group">
+                      <label className="input-label" htmlFor="eq-date">Date (3 Days Advance Required) *</label>
+                      <input
+                        id="eq-date"
+                        type="date"
+                        required
+                        min={minEqDateStr}
+                        value={formData.date}
+                        onChange={(e) => handleDateChange(e.target.value)}
+                        className="input"
+                      />
+                      <ErrorMsg msg={errors.date} />
+                    </div>
+
+                    {/* Time */}
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="input-group">
+                        <label className="input-label" htmlFor="eq-start-time">Start Time *</label>
+                        <select
+                          id="eq-start-time"
+                          className="input"
+                          value={formData.startTime}
+                          onChange={e => {
+                            update({ startTime: e.target.value, endTime: '' });
+                            clearErr('startTime');
+                            clearErr('endTime');
+                            clearErr('overlap');
+                          }}
+                        >
+                          <option value="">— select —</option>
+                          {TIME_SLOTS.map(t => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                        <ErrorMsg msg={errors.startTime} />
+                      </div>
+                      <div className="input-group">
+                        <label className="input-label" htmlFor="eq-end-time">End Time *</label>
+                        <select
+                          id="eq-end-time"
+                          className="input"
+                          value={formData.endTime}
+                          onChange={e => {
+                            update({ endTime: e.target.value });
+                            clearErr('endTime');
+                            clearErr('overlap');
+                          }}
+                          disabled={!formData.startTime}
+                        >
+                          <option value="">— select —</option>
+                          {endTimeOptions.map(t => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                        <ErrorMsg msg={errors.endTime} />
+                      </div>
+                    </div>
+
+                    {/* Equipment Time-Slot Overlap Warning */}
+                    {(equipmentTimeOverlaps.length > 0 || errors.overlap) && (
+                      <div
+                        id="equipment-overlap-error"
+                        className="rounded-2xl bg-red-500/15 border border-red-500/45 p-4 flex items-start gap-3 animate-fade-in"
+                      >
+                        <ExclamationTriangleIcon className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                        <div className="space-y-1 text-xs text-red-200">
+                          <p className="font-bold text-red-300 text-sm">
+                            Generator Booking Overlap Detected
+                          </p>
+                          <p className="whitespace-pre-line leading-relaxed">
+                            {equipmentTimeOverlaps.length > 0
+                              ? equipmentTimeOverlaps.join('\n')
+                              : errors.overlap}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Location Dropdown — Building 1 only */}
+                    <div className="input-group">
+                      <label className="input-label" htmlFor="eq-location">Location *</label>
+                      <div className="relative">
+                        <MapPinIcon className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <select
+                          id="eq-location"
+                          className="input pl-10"
+                          value={formData.locationOption || 'Building 1'}
+                          onChange={e => {
+                            const val = e.target.value;
+                            update({ locationOption: val, location: val });
+                            clearErr('location');
+                          }}
+                        >
+                          <option value="Building 1">Building 1</option>
+                        </select>
+                      </div>
+                      <ErrorMsg msg={errors.location} />
+                    </div>
+                  </>
+                ) : (
+                  <>
                 {/* 1. FIRST: Location / Venue Selection (Buildings & Classrooms + Other) */}
                 <div className="input-group">
                   <label className="input-label" htmlFor="eq-location">Venue / Location *</label>
@@ -1801,7 +1931,7 @@ const BookEquipmentPage = () => {
                   </div>
                 )}
 
-                {/* Department */}
+                {/* Department (omitted for Generator-only booking) */}
                 <div className="input-group">
                   <label className="input-label" htmlFor="eq-department">Select Department *</label>
                   <select
@@ -1815,6 +1945,8 @@ const BookEquipmentPage = () => {
                   </select>
                   <ErrorMsg msg={errors.department} />
                 </div>
+                  </>
+                )}
 
                 {/* Reason */}
                 <div className="input-group">
@@ -1973,7 +2105,7 @@ const BookEquipmentPage = () => {
                           formData.availableRoomsOverrideReason.trim(),
                         ]]
                       : []),
-                    ['Department', formData.department],
+                    ...(formData.department ? [['Department', formData.department]] : []),
                     ['Reason', formData.reasonCategory === 'Other' ? formData.customReason : formData.reasonCategory],
                     ...(formData.specialRequirement?.trim() ? [['Special Requirement', formData.specialRequirement.trim()]] : []),
                     ['Book For', formData.bookForEmails.join(', ')],

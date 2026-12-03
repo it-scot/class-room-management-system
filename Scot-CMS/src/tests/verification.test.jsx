@@ -271,9 +271,10 @@ describe('End-to-End Requirement Verification', () => {
     expect(screen.getByLabelText(/Special Requirement/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Book For/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Supervisor Email/i)).toBeInTheDocument();
-    // Verify all 14 departments & 9 supervisors are present in dropdowns
+    // Verify all 14 departments & 10 supervisors (including sheran@scot.lk) are present in dropdowns
     expect(DEPARTMENTS).toHaveLength(14);
-    expect(SUPERVISOR_EMAILS).toHaveLength(9);
+    expect(SUPERVISOR_EMAILS).toHaveLength(10);
+    expect(SUPERVISOR_EMAILS).toContain('sheran@scot.lk');
     expect(BOOKING_REASONS).toEqual([
       'Class Conduction', 'Lecture Conduction', 'Exam Conduction', 'Clearance', 'Other',
     ]);
