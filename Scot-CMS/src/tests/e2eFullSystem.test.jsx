@@ -564,6 +564,66 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
     });
   });
 
+  it('BookEquipmentPage Step 1 puts Venue/Location first, immediately displays available equipped locations with times, and strictly enforces compulsory reason if ignored', () => {
+    render(
+      <MemoryRouter>
+        <BookEquipmentPage />
+      </MemoryRouter>
+    );
+
+    // Step 0: Pick date & Projector, proceed to Step 1
+    fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: futureEqDateStr } });
+    const projectorCards = screen.getAllByText('Projector');
+    fireEvent.click(projectorCards[projectorCards.length - 1]);
+    fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
+
+    // Verify DOM order: Venue / Location comes BEFORE Start Time & End Time
+    const venueSelect = screen.getByLabelText(/Venue \/ Location \*/i);
+    const startTimeSelect = screen.getByLabelText(/Start Time \*/i);
+    expect(
+      Boolean(venueSelect.compareDocumentPosition(startTimeSelect) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
+
+    // Select Building 2 - Library FIRST (before picking any times) -> Available Equipped Locations & Times appear immediately + popup opens
+    fireEvent.change(venueSelect, { target: { value: 'Building 2 - Library' } });
+    expect(screen.getByText(/Available Locations With This Equipment/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Available Times:/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Rooms With This Equipment Are Available!/i)).toBeInTheDocument();
+
+    // User ignores/closes the popup without entering a reason
+    fireEvent.click(screen.getByRole('button', { name: /Go Back & Edit/i }));
+    expect(screen.queryByText(/Rooms With This Equipment Are Available!/i)).not.toBeInTheDocument();
+
+    // Fill times and all other required fields EXCEPT the compulsory override reason
+    fireEvent.change(startTimeSelect, { target: { value: '09:00' } });
+    fireEvent.change(screen.getByLabelText(/End Time \*/i), { target: { value: '11:00' } });
+    // Close popup again if triggered after picking times
+    if (screen.queryByRole('button', { name: /Go Back & Edit/i })) {
+      fireEvent.click(screen.getByRole('button', { name: /Go Back & Edit/i }));
+    }
+    fireEvent.change(screen.getByLabelText(/Department \*/i), { target: { value: 'Admin Department' } });
+    fireEvent.change(screen.getByLabelText(/Reason for Booking \*/i), { target: { value: 'Class Conduction' } });
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Myself/i }));
+    fireEvent.change(screen.getByLabelText(/Supervisor Email \*/i), { target: { value: 'duminda@scot.lk' } });
+
+    // Clicking Review -> MUST be blocked because compulsory reason is empty, and popup re-opens demanding reason
+    fireEvent.click(screen.getByRole('button', { name: /Review →/i }));
+    expect(screen.queryByText(/Review Equipment Booking/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Rooms With This Equipment Are Available!/i)).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/Please explain why you must book this location while equipped classrooms are available/i).length
+    ).toBeGreaterThan(0);
+
+    // Now enter the compulsory reason in the inline box (or modal) and proceed successfully to Step 2 Review
+    fireEvent.change(
+      screen.getByLabelText(/Why can't you use one of the available equipped rooms above\?/i),
+      { target: { value: 'Library archive tables are strictly required for this exam' } }
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Proceed Anyway & Notify Supervisor/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Review →/i }));
+    expect(screen.getByText(/Review Equipment Booking/i)).toBeInTheDocument();
+  });
+
   // ── 6. MY BOOKINGS PAGE (ROOM TAB + EQUIPMENT TAB + CANCEL DIALOGS) ───────
   it('MyBookingsPage cancels both a Room Booking and an Equipment Booking via Portal ConfirmDialog', async () => {
     render(

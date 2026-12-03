@@ -237,7 +237,13 @@ const BookEquipmentPage = () => {
 
     // Priority 2: Location lacks requested built-in equipment while equipped classrooms are available
     const hasTimeWindow = Boolean(next.date && next.startTime && next.endTime && next.endTime > next.startTime);
-    if (hasTimeWindow) {
+    const hasVenueChosen = Boolean(
+      next.locationOption &&
+      (next.locationOption !== 'Other' || (next.location || next.customLocation || '').trim())
+    );
+    const hasValidOverrideReason = (next.availableRoomsOverrideReason || '').trim().length >= 3;
+
+    if (next.date && (hasVenueChosen || hasTimeWindow)) {
       const matchingRooms = findAvailableEquippedRooms({
         selectedItems: next.items,
         date: next.date,
@@ -248,7 +254,7 @@ const BookEquipmentPage = () => {
       });
       if (matchingRooms.length > 0) {
         setDuplicateModalOpen(false);
-        if (forceSuggestionPopup) {
+        if (forceSuggestionPopup && !hasValidOverrideReason) {
           setRoomSuggestionError('');
           setRoomSuggestionModalOpen(true);
         }
@@ -716,6 +722,25 @@ const BookEquipmentPage = () => {
       setStep(1);
       setRoomTimeConflictModalOpen(true);
       toast.error('This room is already booked during your selected time slot. Please choose another location or time.');
+      return;
+    }
+
+    // 0b. Re-verify compulsory reason if user ignored available equipped classrooms
+    if (
+      needsRoomSuggestionDecision &&
+      (formData.availableRoomsOverrideReason || '').trim().length < 3
+    ) {
+      setStep(1);
+      setErrors((prev) => ({
+        ...prev,
+        availableRoomsOverrideReason:
+          'Reason is compulsory when proceeding with a location that lacks this equipment while equipped classrooms are available.',
+      }));
+      setRoomSuggestionError(
+        'Please explain why you must book this location while equipped classrooms are available (at least 3 characters).'
+      );
+      setRoomSuggestionModalOpen(true);
+      toast.error('Please enter the compulsory reason for not selecting an available equipped classroom.');
       return;
     }
 
@@ -1347,7 +1372,7 @@ const BookEquipmentPage = () => {
                 <div>
                   <h2 className="text-xl font-bold text-white mb-1">Equipment Booking Details</h2>
                   <p className="text-sm text-slate-400">
-                    Provide date, time, venue, and recipient information.
+                    Start by choosing your venue/location — we&apos;ll immediately show equipped classrooms &amp; open times before you set your schedule.
                   </p>
                 </div>
 
@@ -1362,199 +1387,7 @@ const BookEquipmentPage = () => {
                   </span>
                 </div>
 
-                {/* Date */}
-                <div className="input-group">
-                  <label className="input-label" htmlFor="eq-date">Date (3 Days Advance Required) *</label>
-                  <input
-                    id="eq-date"
-                    type="date"
-                    required
-                    min={minEqDateStr}
-                    value={formData.date}
-                    onChange={(e) => handleDateChange(e.target.value)}
-                    className="input"
-                  />
-                  <ErrorMsg msg={errors.date} />
-                </div>
-
-                {/* Time */}
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="input-group">
-                    <label className="input-label" htmlFor="eq-start-time">Start Time *</label>
-                    <select
-                      id="eq-start-time"
-                      className="input"
-                      value={formData.startTime}
-                      onChange={e => {
-                        update({ startTime: e.target.value, endTime: '' });
-                        clearErr('startTime');
-                        clearErr('endTime');
-                        clearErr('locationConflict');
-                        setRoomTimeConflictModalOpen(false);
-                        setRoomSuggestionModalOpen(false);
-                      }}
-                    >
-                      <option value="">— select —</option>
-                      {TIME_SLOTS.map(t => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                    <ErrorMsg msg={errors.startTime} />
-                  </div>
-                  <div className="input-group">
-                    <label className="input-label" htmlFor="eq-end-time">End Time *</label>
-                    <select
-                      id="eq-end-time"
-                      className="input"
-                      value={formData.endTime}
-                      onChange={e => {
-                        const nextEnd = e.target.value;
-                        const nextPatch = { endTime: nextEnd };
-                        update(nextPatch);
-                        clearErr('endTime');
-                        clearErr('overlap');
-                        clearErr('locationConflict');
-                        evaluateBookingConstraints(nextPatch);
-                      }}
-                      disabled={!formData.startTime}
-                    >
-                      <option value="">— select —</option>
-                      {endTimeOptions.map(t => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                    <ErrorMsg msg={errors.endTime} />
-                  </div>
-                </div>
-
-                {/* Room Time Conflict Warning (Hard Block when chosen room is already booked during this time) */}
-                {roomTimeConflicts.length > 0 && (
-                  <div
-                    id="room-time-conflict-warning"
-                    className="rounded-2xl bg-red-500/15 border border-red-500/45 p-4 space-y-3 animate-fade-in"
-                  >
-                    <div className="flex items-start gap-3">
-                      <ExclamationTriangleIcon className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-                      <div className="flex-1 space-y-1.5 text-xs text-red-200">
-                        <p className="font-bold text-red-300 text-sm">
-                          Cannot Request {formData.items.map((i) => i.name).join(', ')} Here — Location Already Booked
-                        </p>
-                        <p className="text-red-200/90">
-                          <strong>{formData.location}</strong> is already allocated for the following session on{' '}
-                          <strong>{formatDate(formData.date)}</strong>:
-                        </p>
-                        <div className="space-y-1.5">
-                          {roomTimeConflicts.map((c) => (
-                            <div
-                              key={c.id || `${c.startTime}-${c.endTime}`}
-                              className="rounded-xl bg-[#0b1120]/85 border border-red-500/30 px-3 py-2 text-red-100"
-                            >
-                              <p className="font-semibold">
-                                {c.reason}{c.department ? ` · ${c.department}` : ''}
-                              </p>
-                              <p className="text-red-200/90 mt-0.5">
-                                Used by: <strong>{c.bookedFor}</strong> · Time: <strong>{c.startTime} – {c.endTime}</strong>
-                              </p>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={handleChooseAnotherLocation}
-                            className="btn-secondary btn-sm border-red-400/40 text-red-200 hover:bg-red-500/20"
-                          >
-                            Select Another Location
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleChooseAnotherTime}
-                            className="btn-secondary btn-sm border-amber-400/40 text-amber-200 hover:bg-amber-500/20"
-                          >
-                            Change Time Slot
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                    <ErrorMsg msg={errors.locationConflict} />
-                  </div>
-                )}
-
-                {/* Equipment Time-Slot Overlap Warning (Blocks double-booking by date, time, stock & venue) */}
-                {(equipmentTimeOverlaps.length > 0 || errors.overlap) && (
-                  <div
-                    id="equipment-overlap-error"
-                    className="rounded-2xl bg-red-500/15 border border-red-500/45 p-4 flex items-start gap-3 animate-fade-in"
-                  >
-                    <ExclamationTriangleIcon className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-                    <div className="space-y-1 text-xs text-red-200">
-                      <p className="font-bold text-red-300 text-sm">
-                        Equipment Booking Overlap Detected
-                      </p>
-                      <p className="whitespace-pre-line leading-relaxed">
-                        {equipmentTimeOverlaps.length > 0
-                          ? equipmentTimeOverlaps.join('\n')
-                          : errors.overlap}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Smart Inline Banner: Rooms With This Equipment Are Available on Selected Date */}
-                {needsRoomSuggestionDecision && (
-                  <div
-                    id="available-equipped-rooms-banner"
-                    className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4 space-y-3 animate-fade-in"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <div className="flex items-start gap-2.5">
-                        <BuildingOffice2Icon className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-                        <div className="text-xs">
-                          <p className="font-bold text-emerald-200 text-sm">
-                            {freeSlotEquippedRooms.length > 0
-                              ? `${freeSlotEquippedRooms.length} classroom${freeSlotEquippedRooms.length > 1 ? 's' : ''} with this built-in equipment ${freeSlotEquippedRooms.length > 1 ? 'are' : 'is'} FREE on ${formatDate(formData.date)}`
-                              : `${availableEquippedRooms.length} classroom${availableEquippedRooms.length > 1 ? 's' : ''} with this built-in equipment ${availableEquippedRooms.length > 1 ? 'have' : 'has'} open slots on ${formatDate(formData.date)}`}
-                          </p>
-                          <p className="text-emerald-200/80 mt-0.5">
-                            Book an equipped room instead, or provide a mandatory reason below if you intentionally need {formData.location || 'this location'} only (your supervisor will be notified).
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRoomSuggestionError('');
-                          setRoomSuggestionModalOpen(true);
-                        }}
-                        className="btn-secondary btn-sm border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20 shrink-0"
-                      >
-                        View Available Rooms ({availableEquippedRooms.length})
-                      </button>
-                    </div>
-
-                    {formData.location?.trim() && (
-                      <div className="rounded-xl bg-[#0b1120]/80 border border-emerald-400/25 p-3 space-y-1.5">
-                        <label
-                          htmlFor="override-available-rooms-reason-inline"
-                          className="block text-xs font-semibold text-emerald-200"
-                        >
-                          Reason for booking {formData.location} while equipped classrooms are available *
-                        </label>
-                        <textarea
-                          id="override-available-rooms-reason-inline"
-                          rows={2}
-                          className="input resize-none text-xs"
-                          placeholder={`Explain why you must use ${formData.location} instead of an available equipped classroom…`}
-                          value={formData.availableRoomsOverrideReason || ''}
-                          onChange={(e) => {
-                            update({ availableRoomsOverrideReason: e.target.value });
-                            clearErr('availableRoomsOverrideReason');
-                            if (roomSuggestionError) setRoomSuggestionError('');
-                          }}
-                        />
-                        <ErrorMsg msg={errors.availableRoomsOverrideReason} />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Location / Venue Dropdown (Buildings & Classrooms + Other) */}
+                {/* 1. FIRST: Location / Venue Selection (Buildings & Classrooms + Other) */}
                 <div className="input-group">
                   <label className="input-label" htmlFor="eq-location">Venue / Location *</label>
                   <div className="relative">
@@ -1711,6 +1544,262 @@ const BookEquipmentPage = () => {
                     </div>
                   )}
                 </div>
+
+                {/* 2. SECOND: Available Locations With This Equipment & Open Time Slots (pushes user to book an equipped room, or requires compulsory reason) */}
+                {needsRoomSuggestionDecision && (
+                  <div
+                    id="available-equipped-rooms-banner"
+                    className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4 space-y-3.5 animate-fade-in"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5">
+                        <BuildingOffice2Icon className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                        <div className="text-xs">
+                          <p className="font-bold text-emerald-200 text-sm">
+                            Available Locations With This Equipment ({availableEquippedRooms.length}) — {formatDate(formData.date)}
+                            {formData.startTime && formData.endTime && freeSlotEquippedRooms.length > 0
+                              ? ` · ${freeSlotEquippedRooms.length} Free ${formData.startTime}–${formData.endTime}`
+                              : ''}
+                          </p>
+                          <p className="text-emerald-200/80 mt-0.5">
+                            {formData.location?.trim()
+                              ? `${formData.location} does not include your requested built-in equipment. `
+                              : ''}
+                            Recommended: book one of the equipped classrooms below instead of moving portable equipment.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoomSuggestionError('');
+                          setRoomSuggestionModalOpen(true);
+                        }}
+                        className="btn-secondary btn-sm border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20 shrink-0"
+                      >
+                        Open Pop-Up ({availableEquippedRooms.length})
+                      </button>
+                    </div>
+
+                    {/* Inline Equipped Locations List with Free Time Slots & Direct "Book This Room" Action */}
+                    <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                      {availableEquippedRooms.map((r) => (
+                        <div
+                          key={r.venueLabel}
+                          className={`rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                            r.isFreeForRequestedSlot
+                              ? 'bg-[#0b1120]/85 border-emerald-400/30'
+                              : 'bg-[#0b1120]/65 border-white/10'
+                          }`}
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-white text-xs sm:text-sm">
+                                {r.buildingShort} - {r.room}
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                ({r.expandable ? `${r.capacity}–${r.maxCapacity}` : r.maxCapacity} seats)
+                              </span>
+                              {formData.startTime && formData.endTime && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    r.isFreeForRequestedSlot
+                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                      : 'bg-sky-500/15 text-sky-300 border border-sky-500/25'
+                                  }`}
+                                >
+                                  {r.isFreeForRequestedSlot ? `✓ Free ${formData.startTime}–${formData.endTime}` : 'Free Other Slots'}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-primary-300">
+                              <span className="text-slate-400">Built-In:</span> {r.matchedSummary}
+                            </p>
+                            <p className="text-[11px] text-slate-300">
+                              <span className="text-slate-400">Available Times:</span>{' '}
+                              <span className="font-medium text-emerald-200">{r.freeSlots.join(', ')}</span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleBookSuggestedRoom(r)}
+                            className="btn-success btn-sm shrink-0 whitespace-nowrap"
+                          >
+                            Book This Room
+                            <ArrowRightIcon className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Compulsory Reason Box whenever user ignores the available equipped rooms above */}
+                    <div className="rounded-xl bg-red-500/10 border border-red-400/35 p-3.5 space-y-2">
+                      <div className="flex items-start gap-2">
+                        <ExclamationTriangleIcon className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                        <div className="text-xs text-red-200">
+                          <label
+                            htmlFor="override-available-rooms-reason-inline"
+                            className="block font-bold text-red-100"
+                          >
+                            Ignoring the available equipped rooms above &amp; continuing with{' '}
+                            {formData.location?.trim() || 'your chosen location'}? Reason is compulsory *
+                          </label>
+                          <p className="text-[11px] text-red-200/80 mt-0.5">
+                            You must provide a valid reason below to proceed. Your supervisor will automatically be notified with your reason and the available equipped rooms.
+                          </p>
+                        </div>
+                      </div>
+                      <textarea
+                        id="override-available-rooms-reason-inline"
+                        rows={2}
+                        required
+                        className="input resize-none text-xs border-red-400/35 focus:ring-red-400/60"
+                        placeholder={`Compulsory: explain why you cannot use the equipped rooms above and must book ${formData.location?.trim() || 'this location'}…`}
+                        value={formData.availableRoomsOverrideReason || ''}
+                        onChange={(e) => {
+                          update({ availableRoomsOverrideReason: e.target.value });
+                          clearErr('availableRoomsOverrideReason');
+                          if (roomSuggestionError) setRoomSuggestionError('');
+                        }}
+                      />
+                      <ErrorMsg msg={errors.availableRoomsOverrideReason} />
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. THIRD: Date & Time Selection */}
+                <div className="input-group">
+                  <label className="input-label" htmlFor="eq-date">Date (3 Days Advance Required) *</label>
+                  <input
+                    id="eq-date"
+                    type="date"
+                    required
+                    min={minEqDateStr}
+                    value={formData.date}
+                    onChange={(e) => handleDateChange(e.target.value)}
+                    className="input"
+                  />
+                  <ErrorMsg msg={errors.date} />
+                </div>
+
+                {/* Time */}
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="input-group">
+                    <label className="input-label" htmlFor="eq-start-time">Start Time *</label>
+                    <select
+                      id="eq-start-time"
+                      className="input"
+                      value={formData.startTime}
+                      onChange={e => {
+                        update({ startTime: e.target.value, endTime: '' });
+                        clearErr('startTime');
+                        clearErr('endTime');
+                        clearErr('locationConflict');
+                        setRoomTimeConflictModalOpen(false);
+                        setRoomSuggestionModalOpen(false);
+                      }}
+                    >
+                      <option value="">— select —</option>
+                      {TIME_SLOTS.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                    <ErrorMsg msg={errors.startTime} />
+                  </div>
+                  <div className="input-group">
+                    <label className="input-label" htmlFor="eq-end-time">End Time *</label>
+                    <select
+                      id="eq-end-time"
+                      className="input"
+                      value={formData.endTime}
+                      onChange={e => {
+                        const nextEnd = e.target.value;
+                        const nextPatch = { endTime: nextEnd };
+                        update(nextPatch);
+                        clearErr('endTime');
+                        clearErr('overlap');
+                        clearErr('locationConflict');
+                        evaluateBookingConstraints(nextPatch);
+                      }}
+                      disabled={!formData.startTime}
+                    >
+                      <option value="">— select —</option>
+                      {endTimeOptions.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                    <ErrorMsg msg={errors.endTime} />
+                  </div>
+                </div>
+
+                {/* Room Time Conflict Warning (Hard Block when chosen room is already booked during this time) */}
+                {roomTimeConflicts.length > 0 && (
+                  <div
+                    id="room-time-conflict-warning"
+                    className="rounded-2xl bg-red-500/15 border border-red-500/45 p-4 space-y-3 animate-fade-in"
+                  >
+                    <div className="flex items-start gap-3">
+                      <ExclamationTriangleIcon className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                      <div className="flex-1 space-y-1.5 text-xs text-red-200">
+                        <p className="font-bold text-red-300 text-sm">
+                          Cannot Request {formData.items.map((i) => i.name).join(', ')} Here — Location Already Booked
+                        </p>
+                        <p className="text-red-200/90">
+                          <strong>{formData.location}</strong> is already allocated for the following session on{' '}
+                          <strong>{formatDate(formData.date)}</strong>:
+                        </p>
+                        <div className="space-y-1.5">
+                          {roomTimeConflicts.map((c) => (
+                            <div
+                              key={c.id || `${c.startTime}-${c.endTime}`}
+                              className="rounded-xl bg-[#0b1120]/85 border border-red-500/30 px-3 py-2 text-red-100"
+                            >
+                              <p className="font-semibold">
+                                {c.reason}{c.department ? ` · ${c.department}` : ''}
+                              </p>
+                              <p className="text-red-200/90 mt-0.5">
+                                Used by: <strong>{c.bookedFor}</strong> · Time: <strong>{c.startTime} – {c.endTime}</strong>
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={handleChooseAnotherLocation}
+                            className="btn-secondary btn-sm border-red-400/40 text-red-200 hover:bg-red-500/20"
+                          >
+                            Select Another Location
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleChooseAnotherTime}
+                            className="btn-secondary btn-sm border-amber-400/40 text-amber-200 hover:bg-amber-500/20"
+                          >
+                            Change Time Slot
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <ErrorMsg msg={errors.locationConflict} />
+                  </div>
+                )}
+
+                {/* Equipment Time-Slot Overlap Warning (Blocks double-booking by date, time, stock & venue) */}
+                {(equipmentTimeOverlaps.length > 0 || errors.overlap) && (
+                  <div
+                    id="equipment-overlap-error"
+                    className="rounded-2xl bg-red-500/15 border border-red-500/45 p-4 flex items-start gap-3 animate-fade-in"
+                  >
+                    <ExclamationTriangleIcon className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1 text-xs text-red-200">
+                      <p className="font-bold text-red-300 text-sm">
+                        Equipment Booking Overlap Detected
+                      </p>
+                      <p className="whitespace-pre-line leading-relaxed">
+                        {equipmentTimeOverlaps.length > 0
+                          ? equipmentTimeOverlaps.join('\n')
+                          : errors.overlap}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Department */}
                 <div className="input-group">
