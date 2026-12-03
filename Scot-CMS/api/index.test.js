@@ -572,5 +572,30 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
         .send({ id: 'eq_missing' });
       expect(badStatus.status).toBe(400);
     });
+
+    it('POST /api/equipment-catalog/save and /delete reject non-admin accounts (403) and allow disitha@scot.lk (200)', async () => {
+      const denied = await request(app)
+        .post('/api/equipment-catalog/save')
+        .send({ item: { name: 'Laser Pointer', maxQuantity: 2 }, adminEmail: 'student@scot.lk' });
+      expect(denied.status).toBe(403);
+
+      const saved = await request(app)
+        .post('/api/equipment-catalog/save')
+        .send({
+          item: { id: 'projector', name: 'Projector', category: 'AV Equipment', maxQuantity: 4 },
+          adminEmail: 'disitha@scot.lk',
+        });
+      expect(saved.status).toBe(200);
+      expect(saved.body.ok).toBe(true);
+      expect(saved.body.item.maxQuantity).toBe(4);
+      expect(saved.body.item.updatedBy).toBe('disitha@scot.lk');
+
+      const deleted = await request(app)
+        .post('/api/equipment-catalog/delete')
+        .send({ itemId: 'custom-item', adminEmail: 'disitha@scot.lk' });
+      expect(deleted.status).toBe(200);
+      expect(deleted.body.ok).toBe(true);
+      expect(deleted.body.deleted).toBe(true);
+    });
   });
 });

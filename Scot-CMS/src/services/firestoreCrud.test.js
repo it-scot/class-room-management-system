@@ -32,7 +32,7 @@ const {
   mockOrderBy: vi.fn((...args) => ({ orderBy: args })),
 }));
 
-vi.mock('./firebase', () => ({ db: { __mockDb: true } }));
+vi.mock('./firebase', () => ({ db: { __mockDb: true }, auth: { currentUser: null } }));
 
 vi.mock('firebase/firestore', () => ({
   collection: (...args) => mockCollection(...args),
@@ -291,6 +291,23 @@ describe('Firestore CRUD Services — Full GET / POST / UPDATE / DELETE Verifica
       expect.objectContaining({ id: 'custom-mic', deleted: true }),
       { merge: true }
     );
+
+    // Fallback to backend Admin API when direct Firestore write throws permission-denied
+    mockSetDoc.mockRejectedValueOnce(new Error('Missing or insufficient permissions'));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, item: { id: 'projector', name: 'Projector', maxQuantity: 6 } }),
+    });
+    const fallbackSaved = await saveEquipmentCatalogItem(
+      { id: 'projector', name: 'Projector', maxQuantity: 6 },
+      'disitha@scot.lk'
+    );
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/equipment-catalog/save',
+      expect.objectContaining({ method: 'POST' })
+    );
+    expect(fallbackSaved.maxQuantity).toBe(6);
+    fetchSpy.mockRestore();
   });
 
   // ── Staff Tracking Service ─────────────────────────────────────────────────

@@ -13,6 +13,7 @@ const AdminLoginPage = ({ onLoginSuccess }) => {
     const allowedAdmins = [
       'admin@scot.lk',
       'it@scot.lk',
+      'disitha@scot.lk',
       'shanaka@scot.lk',
       'duminda@scot.lk',
       'shamila@scot.lk',

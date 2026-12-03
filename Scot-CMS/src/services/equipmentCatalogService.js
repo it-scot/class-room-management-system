@@ -8,10 +8,27 @@ import {
   serverTimestamp,
   onSnapshot,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import { EQUIPMENT_ITEMS } from '../utils/constants';
 
 const CATALOG_COL = 'equipment_catalog';
+
+const postCatalogApi = async (endpoint, body) => {
+  const token = await auth?.currentUser?.getIdToken?.().catch(() => null);
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Server responded ${res.status}`);
+  }
+  return data;
+};
 
 export const slugifyEquipmentId = (name) =>
   String(name || '')
@@ -105,22 +122,39 @@ export const saveEquipmentCatalogItem = async (item, adminEmail = 'admin@scot.lk
     updatedAt: serverTimestamp(),
   };
 
-  await setDoc(doc(db, CATALOG_COL, id), payload, { merge: true });
-  return payload;
+  try {
+    await setDoc(doc(db, CATALOG_COL, id), payload, { merge: true });
+    return payload;
+  } catch (fsErr) {
+    console.warn('[saveEquipmentCatalogItem] Direct Firestore write failed, trying backend API:', fsErr?.message || fsErr);
+    const data = await postCatalogApi('/api/equipment-catalog/save', {
+      item: { ...item, id, tags: payload.tags, maxQuantity: payload.maxQuantity },
+      adminEmail,
+    });
+    return data.item || payload;
+  }
 };
 
 /**
  * Soft-delete an equipment item (works cleanly for both built-in defaults and custom items).
  */
 export const removeEquipmentCatalogItem = async (itemId, adminEmail = 'admin@scot.lk') => {
-  await setDoc(
-    doc(db, CATALOG_COL, itemId),
-    {
-      id: itemId,
-      deleted: true,
-      updatedBy: adminEmail,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  try {
+    await setDoc(
+      doc(db, CATALOG_COL, itemId),
+      {
+        id: itemId,
+        deleted: true,
+        updatedBy: adminEmail,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (fsErr) {
+    console.warn('[removeEquipmentCatalogItem] Direct Firestore delete failed, trying backend API:', fsErr?.message || fsErr);
+    await postCatalogApi('/api/equipment-catalog/delete', {
+      itemId,
+      adminEmail,
+    });
+  }
 };

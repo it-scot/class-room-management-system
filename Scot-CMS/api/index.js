@@ -31,6 +31,16 @@ const ROOM_READY_NOTIFY_EMAILS = [
   'krishan@scot.lk',
 ];
 const ALLOWED_DOMAIN = 'scot.lk';
+const ADMIN_EMAILS = [
+  'admin@scot.lk',
+  'it@scot.lk',
+  'disitha@scot.lk',
+  'shanaka@scot.lk',
+  'duminda@scot.lk',
+  'shamila@scot.lk',
+  'nimantha@scot.lk',
+  'menura@scot.lk',
+];
 
 const GANTT_BUILDINGS = {
   'Building 1 (Main)': [
@@ -2430,6 +2440,113 @@ app.post('/api/equipment-bookings/status', async (req, res) => {
   } catch (error) {
     console.error('[EQUIPMENT STATUS] Error:', error);
     res.status(500).json({ ok: false, error: 'Failed to update equipment booking status' });
+  }
+});
+
+// ─── Admin Equipment Catalog CRUD (Server-Side Admin SDK Fallback) ───────────
+const isAuthorizedAdminEmail = async (emailRaw) => {
+  const email = String(emailRaw || '').trim().toLowerCase();
+  if (!email || !email.endsWith(`@${ALLOWED_DOMAIN}`)) return false;
+  if (ADMIN_EMAILS.includes(email)) return true;
+
+  if (hasFirebaseAdmin()) {
+    try {
+      const db = getFirestore();
+      const adminSnap = await db.collection('admins').doc(email).get();
+      if (adminSnap.exists) return true;
+      const userSnap = await db.collection('users').where('email', '==', email).get();
+      if (userSnap.docs.some((d) => d.data()?.role === 'admin')) return true;
+    } catch (err) {
+      console.warn('[ADMIN CHECK] Firestore lookup failed:', err.message);
+    }
+  }
+  return false;
+};
+
+app.post('/api/equipment-catalog/save', async (req, res) => {
+  try {
+    const { item, adminEmail } = req.body || {};
+    const authorized = await isAuthorizedAdminEmail(adminEmail);
+    if (!authorized) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Unauthorized: Admin @scot.lk account required to manage equipment catalog.',
+      });
+    }
+    if (!item || !String(item.name || '').trim()) {
+      return res.status(400).json({ ok: false, error: 'Equipment name is required.' });
+    }
+
+    const id =
+      String(item.id || '').trim() ||
+      String(item.name)
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') ||
+      `item-${Date.now()}`;
+
+    const cleanTags = Array.isArray(item.tags)
+      ? item.tags.map((t) => String(t).trim()).filter(Boolean)
+      : String(item.tags || '')
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean);
+
+    const payload = {
+      id,
+      name: String(item.name).trim(),
+      category: String(item.category || 'General').trim(),
+      description: String(item.description || '').trim() || 'Campus facility equipment',
+      maxQuantity: Math.max(1, Number(item.maxQuantity || 1)),
+      tags: cleanTags.length > 0 ? cleanTags : [String(item.category || 'Equipment').trim()],
+      deleted: false,
+      updatedBy: String(adminEmail).trim().toLowerCase(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (hasFirebaseAdmin()) {
+      const db = getFirestore();
+      await db.collection('equipment_catalog').doc(id).set(payload, { merge: true });
+    }
+
+    res.json({ ok: true, item: payload });
+  } catch (error) {
+    console.error('[EQUIPMENT CATALOG SAVE] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to save equipment catalog item.' });
+  }
+});
+
+app.post('/api/equipment-catalog/delete', async (req, res) => {
+  try {
+    const { itemId, adminEmail } = req.body || {};
+    const authorized = await isAuthorizedAdminEmail(adminEmail);
+    if (!authorized) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Unauthorized: Admin @scot.lk account required to remove equipment.',
+      });
+    }
+    if (!itemId) {
+      return res.status(400).json({ ok: false, error: 'Equipment itemId is required.' });
+    }
+
+    const payload = {
+      id: String(itemId),
+      deleted: true,
+      updatedBy: String(adminEmail).trim().toLowerCase(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (hasFirebaseAdmin()) {
+      const db = getFirestore();
+      await db.collection('equipment_catalog').doc(String(itemId)).set(payload, { merge: true });
+    }
+
+    res.json({ ok: true, id: String(itemId), deleted: true });
+  } catch (error) {
+    console.error('[EQUIPMENT CATALOG DELETE] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to remove equipment catalog item.' });
   }
 });
 

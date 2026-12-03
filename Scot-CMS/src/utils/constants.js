@@ -765,6 +765,7 @@ export const BOOKING_STATUS = {
 export const ADMIN_EMAILS_FALLBACK = [
   'admin@scot.lk',
   'it@scot.lk',
+  'disitha@scot.lk',
   'shanaka@scot.lk',
   'duminda@scot.lk',
   'shamila@scot.lk',
