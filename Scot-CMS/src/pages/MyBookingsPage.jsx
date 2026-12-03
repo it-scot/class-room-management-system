@@ -158,12 +158,22 @@ const MyBookingsPage = () => {
                     </div>
                     {(b.status === BOOKING_STATUS.PENDING || b.status === BOOKING_STATUS.APPROVED) && (
                       <button
-                        onClick={() => setToDelete({ id: b.id, type: 'room' })}
+                        type="button"
+                        onClick={() =>
+                          setToDelete({
+                            id: b.id,
+                            type: 'room',
+                            title: b.room,
+                            location: b.building,
+                            date: b.date,
+                            time: `${b.startTime} – ${b.endTime}`,
+                          })
+                        }
                         className="btn-danger btn-sm shrink-0"
                         title="Cancel booking"
                       >
                         <TrashIcon className="w-3.5 h-3.5" />
-                        <span className="hidden xs:inline">Cancel</span>
+                        <span>Cancel</span>
                       </button>
                     )}
                   </div>
@@ -211,12 +221,22 @@ const MyBookingsPage = () => {
                     </div>
                     {(b.status === BOOKING_STATUS.PENDING || b.status === BOOKING_STATUS.APPROVED) && (
                       <button
-                        onClick={() => setToDelete({ id: b.id, type: 'equipment' })}
+                        type="button"
+                        onClick={() =>
+                          setToDelete({
+                            id: b.id,
+                            type: 'equipment',
+                            title: b.itemsSummary || 'Equipment Reservation',
+                            location: b.location,
+                            date: b.date,
+                            time: `${b.startTime} – ${b.endTime}`,
+                          })
+                        }
                         className="btn-danger btn-sm shrink-0"
                         title="Cancel equipment booking"
                       >
                         <TrashIcon className="w-3.5 h-3.5" />
-                        <span className="hidden xs:inline">Cancel</span>
+                        <span>Cancel</span>
                       </button>
                     )}
                   </div>
@@ -246,11 +266,22 @@ const MyBookingsPage = () => {
         onClose={() => setToDelete(null)}
         onConfirm={handleDelete}
         loading={deleting}
-        title="Cancel Booking"
-        message="Are you sure you want to cancel this booking? This action cannot be undone."
-        confirmLabel="Yes, Cancel"
+        title={toDelete?.type === 'equipment' ? 'Cancel Equipment Booking' : 'Cancel Room Booking'}
+        message="Are you sure you want to cancel this reservation? This action cannot be undone."
+        confirmLabel="Yes, Cancel Booking"
+        cancelLabel="Keep Booking"
         danger
-      />
+      >
+        {toDelete && (
+          <div className="rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5 text-xs space-y-1">
+            <p className="font-semibold text-white">{toDelete.title}</p>
+            {toDelete.location && <p className="text-slate-400">{toDelete.location}</p>}
+            <p className="text-slate-300">
+              {formatDate(toDelete.date)} · {toDelete.time}
+            </p>
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   );
 };
