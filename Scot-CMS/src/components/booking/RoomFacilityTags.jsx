@@ -182,48 +182,81 @@ export const RoomCapacityBadge = ({ details, detailed = false }) => {
 
 /* ── Hardware Specs Builder ──────────────────────────────────────────────── */
 
-const buildFacilityItems = (details, variant) => [
-  {
-    key: 'monitor',
-    available: !!details.hasMonitor,
-    label: details.hasMonitor ? details.monitor : 'Monitor',
-    sublabel: details.hasMonitor ? 'HDMI Display' : 'Not installed',
-    shortTag: 'HDMI',
-    Icon: AnimatedMonitorIcon,
-    wellClass: 'bg-sky-400/[0.12] text-sky-300 ring-1 ring-sky-400/25',
-    dotClass: 'bg-sky-400',
-  },
-  {
-    key: 'projector',
-    available: !!details.hasProjector,
-    label: details.hasProjector ? details.projector : 'Projector',
-    sublabel: details.hasProjector ? 'Projection' : 'Not installed',
-    shortTag: 'AV',
-    Icon: AnimatedProjectorIcon,
-    wellClass: 'bg-indigo-400/[0.12] text-indigo-300 ring-1 ring-indigo-400/25',
-    dotClass: 'bg-indigo-400',
-  },
-  {
-    key: 'chromecast',
-    available: !!details.chromecast,
-    label: 'Chromecast',
-    sublabel: details.chromecast ? 'Wireless Cast' : 'Not installed',
-    shortTag: 'Cast',
-    Icon: AnimatedChromecastIcon,
-    wellClass: 'bg-amber-400/[0.12] text-amber-300 ring-1 ring-amber-400/25',
-    dotClass: 'bg-amber-400',
-  },
-  {
-    key: 'power',
-    available: !!details.powerExtension,
-    label: variant === 'detailed' ? 'Power Extension Cable' : 'Power Extension',
-    sublabel: details.powerExtension ? 'Multi-Socket' : 'Not installed',
-    shortTag: 'AC',
-    Icon: AnimatedPowerIcon,
-    wellClass: 'bg-emerald-400/[0.12] text-emerald-300 ring-1 ring-emerald-400/25',
-    dotClass: 'bg-emerald-400',
-  },
-];
+const CustomTagIcon = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <circle cx="7.5" cy="7.5" r="1.25" fill="currentColor" />
+  </svg>
+);
+
+const buildFacilityItems = (details, variant) => {
+  const baseItems = [
+    {
+      key: 'monitor',
+      available: !!details.hasMonitor,
+      label: details.hasMonitor ? details.monitor : 'Monitor',
+      sublabel: details.hasMonitor ? 'HDMI Display' : 'Not installed',
+      shortTag: 'HDMI',
+      Icon: AnimatedMonitorIcon,
+      wellClass: 'bg-sky-400/[0.12] text-sky-300 ring-1 ring-sky-400/25',
+      dotClass: 'bg-sky-400',
+    },
+    {
+      key: 'projector',
+      available: !!details.hasProjector,
+      label: details.hasProjector ? details.projector : 'Projector',
+      sublabel: details.hasProjector ? 'Projection' : 'Not installed',
+      shortTag: 'AV',
+      Icon: AnimatedProjectorIcon,
+      wellClass: 'bg-indigo-400/[0.12] text-indigo-300 ring-1 ring-indigo-400/25',
+      dotClass: 'bg-indigo-400',
+    },
+    {
+      key: 'chromecast',
+      available: !!details.chromecast,
+      label: 'Chromecast',
+      sublabel: details.chromecast ? 'Wireless Cast' : 'Not installed',
+      shortTag: 'Cast',
+      Icon: AnimatedChromecastIcon,
+      wellClass: 'bg-amber-400/[0.12] text-amber-300 ring-1 ring-amber-400/25',
+      dotClass: 'bg-amber-400',
+    },
+    {
+      key: 'power',
+      available: !!details.powerExtension,
+      label: variant === 'detailed' ? 'Power Extension Cable' : 'Power Extension',
+      sublabel: details.powerExtension ? 'Multi-Socket' : 'Not installed',
+      shortTag: 'AC',
+      Icon: AnimatedPowerIcon,
+      wellClass: 'bg-emerald-400/[0.12] text-emerald-300 ring-1 ring-emerald-400/25',
+      dotClass: 'bg-emerald-400',
+    },
+  ];
+
+  const customTags = Array.isArray(details.customTags) ? details.customTags : [];
+  customTags.forEach((tag, idx) => {
+    const clean = String(tag || '').trim();
+    if (!clean) return;
+    baseItems.push({
+      key: `custom-${idx}-${clean.toLowerCase()}`,
+      available: true,
+      label: clean,
+      sublabel: 'Room Equipment',
+      shortTag: 'Tag',
+      Icon: CustomTagIcon,
+      wellClass: 'bg-fuchsia-400/[0.12] text-fuchsia-300 ring-1 ring-fuchsia-400/25',
+      dotClass: 'bg-fuchsia-400',
+    });
+  });
+
+  return baseItems;
+};
 
 /* ── Main Facility Tags Component ────────────────────────────────────────── */
 

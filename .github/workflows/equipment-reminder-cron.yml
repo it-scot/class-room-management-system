@@ -1,0 +1,24 @@
+name: Equipment Day-Before 13:00 PM Reminder
+
+on:
+  schedule:
+    # Runs daily at 07:30 UTC = 13:00 PM (1:00 PM) Sri Lanka Time (UTC+5:30)
+    - cron: '30 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: scot-equipment-reminder-cron
+  cancel-in-progress: true
+
+jobs:
+  send-equipment-reminders:
+    name: Trigger 13:00 PM Day-Before Equipment Reminder Email
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Run /api/cron/equipment-reminders on Vercel
+        run: |
+          RESPONSE=$(curl -sS --fail-with-body --max-time 30 --retry 2 --retry-delay 3 \
+            "https://class-room-management-system.vercel.app/api/cron/equipment-reminders")
+          echo "Equipment reminder result: $RESPONSE"

@@ -2550,6 +2550,243 @@ app.post('/api/equipment-catalog/delete', async (req, res) => {
   }
 });
 
+// ─── Admin Room Facilities & Equipment Tags CRUD (Server-Side Admin SDK Fallback) ──
+const buildRoomFacilityDocId = (building, room) => {
+  const bSlug = String(building || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const rSlug = String(room || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return `${bSlug}__${rSlug}`;
+};
+
+app.post('/api/room-facilities/save', async (req, res) => {
+  try {
+    const { building, room, config, adminEmail } = req.body || {};
+    const authorized = await isAuthorizedAdminEmail(adminEmail);
+    if (!authorized) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Unauthorized: Admin @scot.lk account required to update room equipment tags.',
+      });
+    }
+    if (!building || !room || !config) {
+      return res.status(400).json({ ok: false, error: 'Building, room, and config are required.' });
+    }
+
+    const id = buildRoomFacilityDocId(building, room);
+    const hasMonitor = Boolean(config.hasMonitor);
+    const hasProjector = Boolean(config.hasProjector);
+    const expandable = Boolean(config.expandable);
+    const baseCap = Math.max(1, Number(config.capacity || 1));
+    const maxCap = expandable ? Math.max(baseCap, Number(config.maxCapacity || baseCap)) : baseCap;
+    const rawTags = Array.isArray(config.customTags)
+      ? config.customTags
+      : String(config.customTags || '').split(',');
+    const customTags = [...new Set(rawTags.map((t) => String(t || '').trim()).filter(Boolean))];
+
+    const roomConfig = {
+      id,
+      building: String(building).trim(),
+      room: String(room).trim(),
+      hasMonitor,
+      monitor: hasMonitor ? (String(config.monitor || '').trim() || 'Monitor 1 with HDMI') : null,
+      hasProjector,
+      projector: hasProjector ? (String(config.projector || '').trim() || 'Projector 1') : null,
+      chromecast: Boolean(config.chromecast),
+      powerExtension: Boolean(config.powerExtension),
+      expandable,
+      capacity: baseCap,
+      maxCapacity: maxCap,
+      customTags,
+      reset: false,
+      updatedBy: String(adminEmail).trim().toLowerCase(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (hasFirebaseAdmin()) {
+      const db = getFirestore();
+      await db.collection('room_facilities').doc(id).set(roomConfig, { merge: true });
+    }
+
+    res.json({ ok: true, roomConfig });
+  } catch (error) {
+    console.error('[ROOM FACILITIES SAVE] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to save room facilities.' });
+  }
+});
+
+app.post('/api/room-facilities/reset', async (req, res) => {
+  try {
+    const { building, room, adminEmail } = req.body || {};
+    const authorized = await isAuthorizedAdminEmail(adminEmail);
+    if (!authorized) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Unauthorized: Admin @scot.lk account required to reset room facilities.',
+      });
+    }
+    if (!building || !room) {
+      return res.status(400).json({ ok: false, error: 'Building and room are required.' });
+    }
+
+    const id = buildRoomFacilityDocId(building, room);
+    if (hasFirebaseAdmin()) {
+      const db = getFirestore();
+      await db.collection('room_facilities').doc(id).delete();
+    }
+
+    res.json({ ok: true, id, reset: true });
+  } catch (error) {
+    console.error('[ROOM FACILITIES RESET] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to reset room facilities.' });
+  }
+});
+
+// ─── Day-Before 13:00 PM Equipment Booking Reminder Cron ─────────────────────
+// Triggered daily at 13:00 Sri Lanka Time (07:30 UTC) by GitHub Actions cron.
+// Sends a reminder email to ishan.madhuranga@scot.lk & disitha@scot.lk for all
+// active equipment bookings scheduled for TOMORROW (or ?date=YYYY-MM-DD).
+const EQUIPMENT_REMINDER_RECIPIENTS = [
+  'ishan.madhuranga@scot.lk',
+  'disitha@scot.lk',
+];
+
+const equipmentDayBeforeReminderHtml = (targetDate, bookingsList) => {
+  const rowsHtml = bookingsList
+    .map((b) => {
+      const itemsText =
+        b.itemsSummary ||
+        (Array.isArray(b.items) ? b.items.map((i) => `${i.name} (x${i.quantity || 1})`).join(', ') : 'Equipment');
+      const bookedFor = b.bookedFor || (Array.isArray(b.bookForEmails) ? b.bookForEmails.join(', ') : '') || b.userEmail || '—';
+      return `
+        <tr>
+          <td style="padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.08);font-weight:700;color:#e2e8f0;white-space:nowrap">${escapeHtml(b.startTime || '')} – ${escapeHtml(b.endTime || '')}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.08);font-weight:700;color:#a5b4fc">${escapeHtml(itemsText)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.08);color:#cbd5e1">${escapeHtml(b.location || 'SCOT Campus')}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.08);color:#6ee7b7">${escapeHtml(bookedFor)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.08);color:#cbd5e1">${escapeHtml(b.reason || '—')}${b.specialRequirement ? `<br><span style="color:#fbbf24;font-size:11px">Note: ${escapeHtml(b.specialRequirement)}</span>` : ''}</td>
+        </tr>`;
+    })
+    .join('');
+
+  return base(`
+    <h2 style="color:#e2e8f0;margin-top:0">⏰ 13:00 PM Day-Before Equipment Reminder</h2>
+    <p style="color:#cbd5e1;font-size:14px;margin-top:0">
+      There ${bookingsList.length === 1 ? 'is <strong>1 equipment booking</strong>' : `are <strong>${bookingsList.length} equipment bookings</strong>`} scheduled for tomorrow, <strong style="color:#a5b4fc">${escapeHtml(targetDate)}</strong>.
+    </p>
+    <p style="color:#94a3b8;font-size:13px;margin-top:0">
+      Please prepare, test, and stage the equipment listed below ahead of each session start time.
+    </p>
+    <table style="width:100%;border-collapse:collapse;margin-top:14px;font-size:13px;border:1px solid rgba(255,255,255,0.1);border-radius:8px;overflow:hidden">
+      <thead>
+        <tr style="background:rgba(255,255,255,0.06);text-align:left">
+          <th style="padding:10px 12px;color:#94a3b8;font-size:11px;text-transform:uppercase">Time</th>
+          <th style="padding:10px 12px;color:#94a3b8;font-size:11px;text-transform:uppercase">Equipment</th>
+          <th style="padding:10px 12px;color:#94a3b8;font-size:11px;text-transform:uppercase">Location</th>
+          <th style="padding:10px 12px;color:#94a3b8;font-size:11px;text-transform:uppercase">Book For</th>
+          <th style="padding:10px 12px;color:#94a3b8;font-size:11px;text-transform:uppercase">Reason / Notes</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  `, `Tomorrow's Equipment Schedule Reminder (${targetDate})`);
+};
+
+app.get('/api/cron/equipment-reminders', async (req, res) => {
+  try {
+    // Compute tomorrow's date in Sri Lanka Time (UTC+5:30), or use optional ?date=YYYY-MM-DD
+    const slNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    const tomorrowSl = new Date(Date.UTC(slNow.getUTCFullYear(), slNow.getUTCMonth(), slNow.getUTCDate() + 1));
+    const defaultTomorrowStr = tomorrowSl.toISOString().slice(0, 10);
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))
+      ? String(req.query.date)
+      : defaultTomorrowStr;
+    const forceSend = String(req.query.force || '') === '1';
+
+    let tomorrowBookings = [];
+    if (hasFirebaseAdmin()) {
+      const db = getFirestore();
+      const snap = await db.collection('equipment_bookings').where('date', '==', targetDate).get();
+      tomorrowBookings = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((b) => b.status !== 'Cancelled' && b.status !== 'Rejected')
+        .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')));
+
+      if (tomorrowBookings.length === 0) {
+        return res.json({ ok: true, targetDate, bookingsFound: 0, reminded: 0, emailSent: false });
+      }
+
+      // Deduplicate per booking unless force=1
+      if (!forceSend) {
+        const remSnaps = await Promise.all(
+          tomorrowBookings.map((b) => db.collection('equipment_reminders').doc(b.id).get())
+        );
+        const unreminded = tomorrowBookings.filter((_, idx) => !remSnaps[idx]?.exists);
+        if (unreminded.length === 0) {
+          return res.json({
+            ok: true,
+            targetDate,
+            bookingsFound: tomorrowBookings.length,
+            reminded: 0,
+            emailSent: false,
+            alreadyReminded: true,
+          });
+        }
+        tomorrowBookings = unreminded;
+      }
+    } else if (Array.isArray(req.body?.bookings) && req.body.bookings.length > 0) {
+      tomorrowBookings = req.body.bookings;
+    }
+
+    if (tomorrowBookings.length === 0) {
+      return res.json({ ok: true, targetDate, bookingsFound: 0, reminded: 0, emailSent: false });
+    }
+
+    const transporter = getTransporter();
+    await transporter.sendMail({
+      from: `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
+      to: EQUIPMENT_REMINDER_RECIPIENTS.join(', '),
+      subject: `[${APP_TAG} 13:00 Reminder] ${tomorrowBookings.length} Equipment Booking${tomorrowBookings.length === 1 ? '' : 's'} Tomorrow (${targetDate})`,
+      html: equipmentDayBeforeReminderHtml(targetDate, tomorrowBookings),
+    });
+
+    if (hasFirebaseAdmin()) {
+      const db = getFirestore();
+      const nowIso = new Date().toISOString();
+      await Promise.all(
+        tomorrowBookings.map((b) =>
+          db
+            .collection('equipment_reminders')
+            .doc(b.id)
+            .set(
+              {
+                bookingId: b.id,
+                targetDate,
+                notified: EQUIPMENT_REMINDER_RECIPIENTS,
+                sentAt: nowIso,
+              },
+              { merge: true }
+            )
+        )
+      );
+    }
+
+    console.log(
+      `[EQUIPMENT 13:00 REMINDER SENT] ${tomorrowBookings.length} booking(s) for ${targetDate} → ${EQUIPMENT_REMINDER_RECIPIENTS.join(', ')}`
+    );
+
+    res.json({
+      ok: true,
+      targetDate,
+      bookingsFound: tomorrowBookings.length,
+      reminded: tomorrowBookings.length,
+      notified: EQUIPMENT_REMINDER_RECIPIENTS,
+      emailSent: true,
+    });
+  } catch (error) {
+    console.error('[EQUIPMENT REMINDER CRON] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to process equipment day-before reminders.' });
+  }
+});
+
 // ─── Start ───────────────────────────────────────────────────────────────────
 if (process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test' && !process.env.VERCEL) {
   app.listen(PORT, () => {

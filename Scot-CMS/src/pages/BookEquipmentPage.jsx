@@ -49,6 +49,7 @@ import { useAuth } from '../store/AuthContext';
 import { useAllBookings } from '../hooks/useBookings';
 import { useAllEquipmentBookings } from '../hooks/useEquipmentBookings';
 import { useEquipmentCatalog } from '../hooks/useEquipmentCatalog';
+import { useRoomFacilities } from '../hooks/useRoomFacilities';
 import {
   createEquipmentBooking,
   updateEquipmentBookingStatus,
@@ -84,6 +85,7 @@ const BookEquipmentPage = () => {
   const { bookings: allBookings, loading: bookingsLoading } = useAllEquipmentBookings();
   const { bookings: allRoomBookings } = useAllBookings();
   const { items: catalogItems } = useEquipmentCatalog();
+  const { getDetails: getLiveRoomDetails } = useRoomFacilities();
 
   const [activeTab, setActiveTab] = useState('book'); // 'book' | 'list'
   const [step, setStep] = useState(0);
@@ -149,11 +151,15 @@ const BookEquipmentPage = () => {
     [formData.items]
   );
 
-  // Built-in classroom equipment lookup & overlap detection for selected Venue / Location
-  const selectedVenueInfo = useMemo(
-    () => parseVenueRoom(formData.locationOption),
-    [formData.locationOption]
-  );
+  // Built-in classroom equipment lookup & overlap detection for selected Venue / Location (live admin-managed tags)
+  const selectedVenueInfo = useMemo(() => {
+    const parsed = parseVenueRoom(formData.locationOption);
+    if (!parsed) return null;
+    return {
+      ...parsed,
+      details: getLiveRoomDetails(parsed.building, parsed.room) || parsed.details,
+    };
+  }, [formData.locationOption, getLiveRoomDetails]);
 
   const roomEquipmentOverlaps = useMemo(
     () => findRoomEquipmentOverlaps(formData.locationOption, formData.items),
@@ -1035,30 +1041,6 @@ const BookEquipmentPage = () => {
             </div>
           ))}
         </div>
-
-        {/* Equipment Item Breakdown Summary Strip (Matching RoomFacilityTags tactile chips) */}
-        <div className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] p-4 shadow-inner">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-              <CubeIcon className="w-4 h-4 text-primary-400" />
-              Equipment Usage Summary (Active Bookings)
-            </p>
-            <span className="text-[11px] text-slate-500 font-medium hidden sm:inline">
-              Live hardware allocation
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {summary.breakdown.map(([name, info]) => (
-              <EquipmentChip
-                key={name}
-                name={name}
-                active={info.bookings > 0}
-                selected={info.bookings > 0}
-                meta={`${info.bookings} req · ${info.units} qty`}
-              />
-            ))}
-          </div>
-        </div>
       </div>
 
       {/* TAB 1: NEW EQUIPMENT BOOKING WIZARD */}
@@ -1615,6 +1597,14 @@ const BookEquipmentPage = () => {
                             Power Extension Cable ✓
                           </span>
                         )}
+                        {(selectedVenueInfo.details.customTags || []).map((tag) => (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 rounded-md text-[11px] bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/25"
+                          >
+                            {tag} ✓
+                          </span>
+                        ))}
                       </div>
                     </div>
                   )}

@@ -6,6 +6,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useBookings } from '../hooks/useBookings';
 import { useAllEquipmentBookings } from '../hooks/useEquipmentBookings';
 import { useEquipmentCatalog } from '../hooks/useEquipmentCatalog';
+import { useRoomFacilities } from '../hooks/useRoomFacilities';
 import { useAuth } from '../store/AuthContext';
 import { updateBookingStatus } from '../services/bookingService';
 import { updateEquipmentBookingStatus } from '../services/equipmentBookingService';
@@ -18,7 +19,12 @@ import {
   saveEquipmentCatalogItem,
   removeEquipmentCatalogItem,
 } from '../services/equipmentCatalogService';
+import {
+  saveRoomFacilityConfig,
+  resetRoomFacilityConfig,
+} from '../services/roomFacilitiesService';
 import { getEquipmentVisual } from '../components/booking/EquipmentIcons';
+import RoomFacilityTags, { RoomCapacityBadge } from '../components/booking/RoomFacilityTags';
 import {
   sendStatusUpdateEmail,
   sendEquipmentStatusUpdateEmail,
@@ -40,7 +46,7 @@ import Modal from '../components/common/Modal';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import EmptyState from '../components/common/EmptyState';
 import { formatDate, todayStr } from '../utils/dateHelpers';
-import { BOOKING_STATUS } from '../utils/constants';
+import { BOOKING_STATUS, BUILDINGS } from '../utils/constants';
 import { format, subDays, startOfMonth } from 'date-fns';
 import {
   FunnelIcon,
@@ -59,6 +65,9 @@ import {
   DocumentChartBarIcon,
   ExclamationTriangleIcon,
   ClockIcon,
+  BuildingOffice2Icon,
+  TagIcon,
+  ArrowPathIcon,
 } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 
@@ -79,8 +88,25 @@ const AdminPanel = () => {
   const { bookings: roomBookings, loading: roomsLoading } = useBookings(true);
   const { bookings: equipmentBookings, loading: eqLoading } = useAllEquipmentBookings();
   const { items: catalogItems, loading: catalogLoading } = useEquipmentCatalog();
+  const { facilities: roomFacilities, loading: facilitiesLoading, getDetails: getRoomFacilityDetails } = useRoomFacilities();
 
-  const [activeTab, setActiveTab] = useState('rooms'); // 'rooms' | 'equipment' | 'catalog' | 'tracking'
+  const [activeTab, setActiveTab] = useState('rooms'); // 'rooms' | 'equipment' | 'catalog' | 'rooms_config' | 'tracking'
+  const [roomBuildingFilter, setRoomBuildingFilter] = useState('All');
+  const [roomTagModal, setRoomTagModal] = useState({ isOpen: false, building: '', room: '' });
+  const [roomTagForm, setRoomTagForm] = useState({
+    hasMonitor: false,
+    monitor: '',
+    hasProjector: false,
+    projector: '',
+    chromecast: false,
+    powerExtension: false,
+    expandable: false,
+    capacity: 24,
+    maxCapacity: 24,
+    customTags: [],
+  });
+  const [newCustomTagInput, setNewCustomTagInput] = useState('');
+  const [roomTagSaving, setRoomTagSaving] = useState(false);
   const [kpiDateFrom, setKpiDateFrom] = useState(() => todayStr());
   const [kpiDateTo, setKpiDateTo] = useState(() => todayStr());
   const [kpiCategoryFilter, setKpiCategoryFilter] = useState('all'); // 'all' | 'room' | 'equipment' | 'overdue'
@@ -339,6 +365,122 @@ const AdminPanel = () => {
     }
   };
 
+  // Room Facilities & Equipment Tags CRUD handlers
+  const totalManagedRooms = useMemo(
+    () => Object.values(BUILDINGS).reduce((sum, list) => sum + list.length, 0),
+    []
+  );
+
+  const openEditRoomTagsModal = (building, room) => {
+    const details = getRoomFacilityDetails(building, room);
+    setRoomTagForm({
+      hasMonitor: Boolean(details?.hasMonitor),
+      monitor: details?.monitor || 'Monitor 1 with HDMI',
+      hasProjector: Boolean(details?.hasProjector),
+      projector: details?.projector || 'Projector 1',
+      chromecast: Boolean(details?.chromecast),
+      powerExtension: Boolean(details?.powerExtension),
+      expandable: Boolean(details?.expandable),
+      capacity: Number(details?.capacity || 24),
+      maxCapacity: Number(details?.maxCapacity || details?.capacity || 24),
+      customTags: Array.isArray(details?.customTags) ? [...details.customTags] : [],
+    });
+    setNewCustomTagInput('');
+    setRoomTagModal({ isOpen: true, building, room });
+  };
+
+  const handleAddCustomRoomTag = () => {
+    const clean = newCustomTagInput.trim();
+    if (!clean) return;
+    const exists = (roomTagForm.customTags || []).some(
+      (t) => t.toLowerCase() === clean.toLowerCase()
+    );
+    if (exists) {
+      toast.error(`Tag "${clean}" is already added.`);
+      return;
+    }
+    setRoomTagForm((prev) => ({
+      ...prev,
+      customTags: [...(prev.customTags || []), clean],
+    }));
+    setNewCustomTagInput('');
+  };
+
+  const handleRemoveCustomRoomTag = (tagToRemove) => {
+    setRoomTagForm((prev) => ({
+      ...prev,
+      customTags: (prev.customTags || []).filter((t) => t !== tagToRemove),
+    }));
+  };
+
+  const handleSaveRoomTags = async (e) => {
+    e.preventDefault();
+    const { building, room } = roomTagModal;
+    if (!building || !room) return;
+    setRoomTagSaving(true);
+    try {
+      const pendingTag = newCustomTagInput.trim();
+      const mergedTags = pendingTag
+        ? [...new Set([...(roomTagForm.customTags || []), pendingTag])]
+        : roomTagForm.customTags || [];
+      await saveRoomFacilityConfig(
+        building,
+        room,
+        { ...roomTagForm, customTags: mergedTags },
+        user?.email || 'admin@scot.lk'
+      );
+      toast.success(`Updated equipment tags for ${room}!`);
+      setRoomTagModal({ isOpen: false, building: '', room: '' });
+      setNewCustomTagInput('');
+    } catch (err) {
+      console.error('[Room Facilities Save]', err);
+      toast.error('Failed to update room tags. Ensure you are signed in with an Admin @scot.lk account.');
+    } finally {
+      setRoomTagSaving(false);
+    }
+  };
+
+  const handleResetRoomTags = async () => {
+    const { building, room } = roomTagModal;
+    if (!building || !room) return;
+    setRoomTagSaving(true);
+    try {
+      await resetRoomFacilityConfig(building, room, user?.email || 'admin@scot.lk');
+      toast.success(`Reset ${room} tags back to default.`);
+      setRoomTagModal({ isOpen: false, building: '', room: '' });
+    } catch (err) {
+      console.error('[Room Facilities Reset]', err);
+      toast.error('Failed to reset room tags.');
+    } finally {
+      setRoomTagSaving(false);
+    }
+  };
+
+  const overviewStats = useMemo(() => {
+    const today = todayStr();
+    const activeRooms = roomBookings.filter(
+      (b) => b.status !== BOOKING_STATUS.REJECTED && b.status !== BOOKING_STATUS.CANCELLED
+    );
+    const activeEq = equipmentBookings.filter(
+      (b) => b.status !== BOOKING_STATUS.REJECTED && b.status !== BOOKING_STATUS.CANCELLED
+    );
+    const todayRooms = activeRooms.filter((b) => b.date === today).length;
+    const todayEq = activeEq.filter((b) => b.date === today).length;
+    const customizedRooms = Object.values(roomFacilities || {}).reduce(
+      (sum, roomsMap) =>
+        sum + Object.values(roomsMap || {}).filter((d) => d?.isCustomized).length,
+      0
+    );
+    return {
+      activeRoomsCount: activeRooms.length,
+      todayRooms,
+      activeEqCount: activeEq.length,
+      todayEq,
+      catalogCount: catalogItems.length,
+      customizedRooms,
+    };
+  }, [roomBookings, equipmentBookings, catalogItems, roomFacilities]);
+
   // Comprehensive Staff KPI & Operations Report for selected date range
   const kpiReport = useMemo(
     () =>
@@ -403,7 +545,9 @@ const AdminPanel = () => {
         ? eqLoading
         : activeTab === 'catalog'
           ? catalogLoading
-          : roomsLoading && eqLoading;
+          : activeTab === 'rooms_config'
+            ? facilitiesLoading
+            : roomsLoading && eqLoading;
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 animate-fade-in">
@@ -460,7 +604,7 @@ const AdminPanel = () => {
                 Download Equipment Excel (.xlsx)
               </button>
             </>
-          ) : activeTab === 'tracking' ? null : (
+          ) : activeTab === 'tracking' || activeTab === 'rooms_config' ? null : (
             <button
               id="add-equipment-item-btn"
               type="button"
@@ -474,7 +618,90 @@ const AdminPanel = () => {
         </div>
       </div>
 
-      {/* Section Tabs: Room Bookings vs Equipment Bookings vs Manage Equipment vs Staff KPI */}
+      {/* Comprehensive Operations Overview Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-5">
+        <button
+          type="button"
+          onClick={() => setActiveTab('rooms')}
+          className={`text-left rounded-2xl p-3.5 border transition-all ${
+            activeTab === 'rooms'
+              ? 'bg-primary-500/15 border-primary-400/45 shadow-lg shadow-primary-500/10'
+              : 'bg-[#0e1529]/90 border-white/[0.08] hover:border-white/20'
+          }`}
+        >
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Active Room Bookings</p>
+          <p className="text-xl font-extrabold text-white mt-1">{overviewStats.activeRoomsCount}</p>
+          <p className="text-[11px] text-primary-300 mt-0.5">{overviewStats.todayRooms} scheduled today</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('equipment')}
+          className={`text-left rounded-2xl p-3.5 border transition-all ${
+            activeTab === 'equipment'
+              ? 'bg-indigo-500/15 border-indigo-400/45 shadow-lg shadow-indigo-500/10'
+              : 'bg-[#0e1529]/90 border-white/[0.08] hover:border-white/20'
+          }`}
+        >
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Equipment Requests</p>
+          <p className="text-xl font-extrabold text-indigo-300 mt-1">{overviewStats.activeEqCount}</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">{overviewStats.todayEq} scheduled today</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('catalog')}
+          className={`text-left rounded-2xl p-3.5 border transition-all ${
+            activeTab === 'catalog'
+              ? 'bg-amber-500/15 border-amber-400/45 shadow-lg shadow-amber-500/10'
+              : 'bg-[#0e1529]/90 border-white/[0.08] hover:border-white/20'
+          }`}
+        >
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Equipment Catalog</p>
+          <p className="text-xl font-extrabold text-amber-300 mt-1">{overviewStats.catalogCount}</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">Live inventory types</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('rooms_config')}
+          className={`text-left rounded-2xl p-3.5 border transition-all ${
+            activeTab === 'rooms_config'
+              ? 'bg-fuchsia-500/15 border-fuchsia-400/45 shadow-lg shadow-fuchsia-500/10'
+              : 'bg-[#0e1529]/90 border-white/[0.08] hover:border-white/20'
+          }`}
+        >
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Classrooms &amp; Tags</p>
+          <p className="text-xl font-extrabold text-fuchsia-300 mt-1">{totalManagedRooms}</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">
+            {overviewStats.customizedRooms > 0
+              ? `${overviewStats.customizedRooms} customized`
+              : 'Edit room equipment tags'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('tracking')}
+          className={`text-left rounded-2xl p-3.5 border transition-all col-span-2 lg:col-span-1 ${
+            activeTab === 'tracking'
+              ? 'bg-emerald-500/15 border-emerald-400/45 shadow-lg shadow-emerald-500/10'
+              : 'bg-[#0e1529]/90 border-white/[0.08] hover:border-white/20'
+          }`}
+        >
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Staff SLA Score</p>
+          <p className="text-xl font-extrabold text-emerald-400 mt-1">
+            {kpiReport.summary.gradeInfo.grade} · {kpiReport.summary.slaScore}%
+          </p>
+          <p className={`text-[11px] mt-0.5 ${kpiReport.summary.overdueCount > 0 ? 'text-red-400 font-semibold' : 'text-slate-400'}`}>
+            {kpiReport.summary.overdueCount > 0
+              ? `${kpiReport.summary.overdueCount} overdue alert(s)`
+              : 'All SLAs on track'}
+          </p>
+        </button>
+      </div>
+
+      {/* Section Tabs: Room Bookings | Equipment Bookings | Manage Equipment | Room Tags | Staff KPI */}
       <div className="flex items-center gap-2 mb-5 bg-surface-800 p-1 rounded-xl border border-white/10 w-fit flex-wrap">
         <button
           type="button"
@@ -506,6 +733,17 @@ const AdminPanel = () => {
           <CubeIcon className="w-4 h-4" />
           Manage Equipment
           <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15">{catalogItems.length}</span>
+        </button>
+        <button
+          type="button"
+          id="tab-manage-room-tags"
+          onClick={() => setActiveTab('rooms_config')}
+          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${activeTab === 'rooms_config' ? 'bg-fuchsia-600 text-white shadow' : 'text-slate-400 hover:text-white'
+            }`}
+        >
+          <TagIcon className="w-4 h-4" />
+          Room Equipment Tags
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15">{totalManagedRooms}</span>
         </button>
         <button
           type="button"
@@ -922,6 +1160,86 @@ const AdminPanel = () => {
               </div>
             </div>
           )}
+        </div>
+      ) : activeTab === 'rooms_config' ? (
+        /* MANAGE CLASSROOM EQUIPMENT TAGS & CAPACITY SPECS */
+        <div className="space-y-5 animate-fade-in">
+          <div className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                <TagIcon className="w-4 h-4 text-fuchsia-400" />
+                Classroom Equipment Tags &amp; Facilities
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Add, rename, toggle, or remove equipment tags shown on every classroom card during Room Booking and Equipment Booking. Changes sync live immediately.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {['All', ...Object.keys(BUILDINGS)].map((bName) => (
+                <button
+                  key={bName}
+                  type="button"
+                  onClick={() => setRoomBuildingFilter(bName)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                    roomBuildingFilter === bName
+                      ? 'bg-fuchsia-600 text-white border-fuchsia-500'
+                      : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/10'
+                  }`}
+                >
+                  {bName === 'All' ? 'All Buildings' : bName.replace(/ \(.+\)/, '')}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {Object.entries(BUILDINGS)
+            .filter(([bName]) => roomBuildingFilter === 'All' || roomBuildingFilter === bName)
+            .map(([buildingName, roomNames]) => (
+              <div key={buildingName} className="space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-primary-300 flex items-center gap-2 px-1">
+                  <BuildingOffice2Icon className="w-4 h-4" />
+                  {buildingName} ({roomNames.length} rooms)
+                </h3>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {roomNames.map((roomName) => {
+                    const details = getRoomFacilityDetails(buildingName, roomName);
+                    return (
+                      <div
+                        key={`${buildingName}-${roomName}`}
+                        className="rounded-2xl bg-[#0e1529]/90 border border-white/[0.08] hover:border-fuchsia-400/30 transition-all p-4 flex flex-col gap-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="text-sm font-bold text-white truncate">{roomName}</p>
+                              {details?.isCustomized && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-400/30">
+                                  Custom
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1.5">
+                              <RoomCapacityBadge details={details} />
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openEditRoomTagsModal(buildingName, roomName)}
+                            className="btn-secondary btn-sm shrink-0 flex items-center gap-1.5 text-xs"
+                            title={`Edit equipment tags for ${roomName}`}
+                          >
+                            <PencilSquareIcon className="w-3.5 h-3.5" />
+                            Edit Tags
+                          </button>
+                        </div>
+
+                        <RoomFacilityTags details={details} variant="compact" />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
         </div>
       ) : activeTab === 'catalog' ? (
         <div className="space-y-4 animate-fade-in">
@@ -1401,6 +1719,208 @@ const AdminPanel = () => {
           </div>
         )}
       </ConfirmDialog>
+
+      {/* Edit Classroom Equipment Tags & Capacity Modal */}
+      <Modal
+        isOpen={roomTagModal.isOpen}
+        onClose={() => setRoomTagModal({ isOpen: false, building: '', room: '' })}
+        title={`Edit Room Tags — ${roomTagModal.room}`}
+        size="lg"
+      >
+        <form onSubmit={handleSaveRoomTags} className="space-y-4">
+          <p className="text-xs text-slate-400">
+            <span className="font-semibold text-primary-300">{roomTagModal.building}</span> · Toggle built-in hardware, customize labels, or add/remove custom equipment tags.
+          </p>
+
+          {/* Built-in Hardware Switches */}
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div className="rounded-xl bg-surface-900/80 border border-white/10 p-3 space-y-2">
+              <label className="flex items-center justify-between gap-2 text-xs font-semibold text-white cursor-pointer">
+                <span>Monitor / Display</span>
+                <input
+                  type="checkbox"
+                  checked={roomTagForm.hasMonitor}
+                  onChange={(e) => setRoomTagForm((f) => ({ ...f, hasMonitor: e.target.checked }))}
+                  className="accent-primary-500 w-4 h-4"
+                />
+              </label>
+              {roomTagForm.hasMonitor && (
+                <input
+                  type="text"
+                  className="input text-xs py-1.5"
+                  placeholder="e.g. Monitor 1 with HDMI"
+                  value={roomTagForm.monitor}
+                  onChange={(e) => setRoomTagForm((f) => ({ ...f, monitor: e.target.value }))}
+                />
+              )}
+            </div>
+
+            <div className="rounded-xl bg-surface-900/80 border border-white/10 p-3 space-y-2">
+              <label className="flex items-center justify-between gap-2 text-xs font-semibold text-white cursor-pointer">
+                <span>Projector</span>
+                <input
+                  type="checkbox"
+                  checked={roomTagForm.hasProjector}
+                  onChange={(e) => setRoomTagForm((f) => ({ ...f, hasProjector: e.target.checked }))}
+                  className="accent-primary-500 w-4 h-4"
+                />
+              </label>
+              {roomTagForm.hasProjector && (
+                <input
+                  type="text"
+                  className="input text-xs py-1.5"
+                  placeholder="e.g. Projector 1, Projector 2"
+                  value={roomTagForm.projector}
+                  onChange={(e) => setRoomTagForm((f) => ({ ...f, projector: e.target.value }))}
+                />
+              )}
+            </div>
+
+            <label className="rounded-xl bg-surface-900/80 border border-white/10 p-3 flex items-center justify-between gap-2 text-xs font-semibold text-white cursor-pointer">
+              <span>Chromecast (Wireless Cast)</span>
+              <input
+                type="checkbox"
+                checked={roomTagForm.chromecast}
+                onChange={(e) => setRoomTagForm((f) => ({ ...f, chromecast: e.target.checked }))}
+                className="accent-primary-500 w-4 h-4"
+              />
+            </label>
+
+            <label className="rounded-xl bg-surface-900/80 border border-white/10 p-3 flex items-center justify-between gap-2 text-xs font-semibold text-white cursor-pointer">
+              <span>Power Extension Cable</span>
+              <input
+                type="checkbox"
+                checked={roomTagForm.powerExtension}
+                onChange={(e) => setRoomTagForm((f) => ({ ...f, powerExtension: e.target.checked }))}
+                className="accent-primary-500 w-4 h-4"
+              />
+            </label>
+          </div>
+
+          {/* Custom Equipment Tags (Add / Remove) */}
+          <div className="rounded-xl bg-surface-900/80 border border-fuchsia-400/25 p-3.5 space-y-2.5">
+            <label htmlFor="new-room-custom-tag" className="block text-xs font-semibold text-fuchsia-200">
+              Additional Equipment Tags (Add / Remove)
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="new-room-custom-tag"
+                type="text"
+                className="input flex-1 text-xs"
+                placeholder="e.g. Smart Board, Sound System, Wireless Mic, Whiteboard…"
+                value={newCustomTagInput}
+                onChange={(e) => setNewCustomTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCustomRoomTag();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleAddCustomRoomTag}
+                className="btn-secondary btn-sm shrink-0"
+              >
+                + Add Tag
+              </button>
+            </div>
+            {(roomTagForm.customTags || []).length > 0 ? (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {roomTagForm.customTags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/35"
+                  >
+                    {tag}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCustomRoomTag(tag)}
+                      className="hover:text-white font-bold"
+                      aria-label={`Remove tag ${tag}`}
+                    >
+                      &times;
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500">No custom tags added yet.</p>
+            )}
+          </div>
+
+          {/* Capacity & Expandable Settings */}
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Base Seats *</label>
+              <input
+                type="number"
+                min="1"
+                max="500"
+                required
+                className="input text-xs"
+                value={roomTagForm.capacity}
+                onChange={(e) => setRoomTagForm((f) => ({ ...f, capacity: Number(e.target.value) }))}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Max Seats *</label>
+              <input
+                type="number"
+                min="1"
+                max="500"
+                required
+                className="input text-xs"
+                value={roomTagForm.expandable ? roomTagForm.maxCapacity : roomTagForm.capacity}
+                disabled={!roomTagForm.expandable}
+                onChange={(e) => setRoomTagForm((f) => ({ ...f, maxCapacity: Number(e.target.value) }))}
+              />
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={roomTagForm.expandable}
+                  onChange={(e) =>
+                    setRoomTagForm((f) => ({
+                      ...f,
+                      expandable: e.target.checked,
+                      maxCapacity: e.target.checked ? Math.max(f.capacity, f.maxCapacity) : f.capacity,
+                    }))
+                  }
+                  className="accent-emerald-500 w-4 h-4"
+                />
+                Expandable
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={handleResetRoomTags}
+              disabled={roomTagSaving}
+              className="btn-secondary text-xs flex items-center justify-center gap-1.5 text-amber-300 border-amber-400/30 hover:bg-amber-500/15"
+            >
+              <ArrowPathIcon className="w-3.5 h-3.5" />
+              Reset Default
+            </button>
+            <div className="flex gap-2.5 flex-1">
+              <button
+                type="button"
+                onClick={() => setRoomTagModal({ isOpen: false, building: '', room: '' })}
+                className="btn-secondary flex-1"
+                disabled={roomTagSaving}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary flex-1" disabled={roomTagSaving}>
+                {roomTagSaving ? <Spinner size="sm" /> : 'Save Room Tags'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

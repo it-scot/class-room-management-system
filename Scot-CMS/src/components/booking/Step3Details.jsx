@@ -10,8 +10,8 @@ import {
   BOOKING_REASONS,
   SUPERVISOR_EMAILS,
   ALLOWED_DOMAIN,
-  getRoomDetails,
 } from '../../utils/constants';
+import { useRoomFacilities } from '../../hooks/useRoomFacilities';
 import {
   getMinBookingDate,
   getAvailableStartSlots,
@@ -32,6 +32,7 @@ const ErrorMsg = ({ msg }) =>
 
 const Step3Details = ({ formData, update, errors, setErrors, onNext, onBack }) => {
   const { user } = useAuth();
+  const { getDetails } = useRoomFacilities();
   const [newEmail, setNewEmail] = useState('');
   const [emailInputError, setEmailInputError] = useState('');
 
@@ -39,10 +40,10 @@ const Step3Details = ({ formData, update, errors, setErrors, onNext, onBack }) =
 
   const rooms = useMemo(() => formData.rooms || [], [formData.rooms]);
 
-  // Resolve detailed metadata for all selected rooms
+  // Resolve detailed metadata for all selected rooms (live admin-managed tags & capacity)
   const selectedRoomInfos = useMemo(
-    () => rooms.map(r => ({ name: r, details: getRoomDetails(formData.building, r) })),
-    [rooms, formData.building]
+    () => rooms.map(r => ({ name: r, details: getDetails(formData.building, r) })),
+    [rooms, formData.building, getDetails]
   );
 
   const expandableRooms = useMemo(

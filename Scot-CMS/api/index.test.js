@@ -597,5 +597,74 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(deleted.body.ok).toBe(true);
       expect(deleted.body.deleted).toBe(true);
     });
+
+    it('POST /api/room-facilities/save and /reset enforce admin auth and persist room equipment tags', async () => {
+      const denied = await request(app)
+        .post('/api/room-facilities/save')
+        .send({
+          building: 'Building 1 (Main)',
+          room: 'Board Room',
+          config: { hasMonitor: true, customTags: ['Smart Board'] },
+          adminEmail: 'student@scot.lk',
+        });
+      expect(denied.status).toBe(403);
+
+      const saved = await request(app)
+        .post('/api/room-facilities/save')
+        .send({
+          building: 'Building 1 (Main)',
+          room: 'Board Room',
+          config: {
+            hasMonitor: true,
+            monitor: 'Monitor 1 with HDMI',
+            hasProjector: true,
+            projector: 'Projector 1',
+            chromecast: true,
+            powerExtension: true,
+            expandable: true,
+            capacity: 10,
+            maxCapacity: 12,
+            customTags: ['Smart Board', 'Wireless Mic'],
+          },
+          adminEmail: 'disitha@scot.lk',
+        });
+      expect(saved.status).toBe(200);
+      expect(saved.body.ok).toBe(true);
+      expect(saved.body.roomConfig.customTags).toEqual(['Smart Board', 'Wireless Mic']);
+
+      const resetRes = await request(app)
+        .post('/api/room-facilities/reset')
+        .send({ building: 'Building 1 (Main)', room: 'Board Room', adminEmail: 'disitha@scot.lk' });
+      expect(resetRes.status).toBe(200);
+      expect(resetRes.body.reset).toBe(true);
+    });
+
+    it('GET /api/cron/equipment-reminders returns 200 ok and emails ishan.madhuranga@scot.lk & disitha@scot.lk', async () => {
+      sendMailMock.mockClear();
+      const res = await request(app)
+        .get('/api/cron/equipment-reminders?date=2026-12-20')
+        .send({
+          bookings: [
+            {
+              id: 'eq_rem_1',
+              itemsSummary: 'Generator (x1)',
+              location: 'Building 1',
+              date: '2026-12-20',
+              startTime: '09:00',
+              endTime: '12:00',
+              bookedFor: 'kasun@scot.lk',
+              reason: 'Exam Conduction',
+            },
+          ],
+        });
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.emailSent).toBe(true);
+      expect(res.body.notified).toEqual(['ishan.madhuranga@scot.lk', 'disitha@scot.lk']);
+      expect(sendMailMock).toHaveBeenCalledTimes(1);
+      expect(sendMailMock.mock.calls[0][0].to).toContain('ishan.madhuranga@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].to).toContain('disitha@scot.lk');
+      expect(sendMailMock.mock.calls[0][0].subject).toContain('13:00 Reminder');
+    });
   });
 });

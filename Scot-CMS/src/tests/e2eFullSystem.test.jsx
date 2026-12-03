@@ -25,6 +25,8 @@ const {
   mockDeleteEquipmentBooking,
   mockSaveEquipmentCatalogItem,
   mockRemoveEquipmentCatalogItem,
+  mockSaveRoomFacilityConfig,
+  mockResetRoomFacilityConfig,
   mockSendNewBookingEmail,
   mockSendStatusUpdateEmail,
   mockSendNewEquipmentBookingEmail,
@@ -59,6 +61,8 @@ const {
   mockDeleteEquipmentBooking: vi.fn(),
   mockSaveEquipmentCatalogItem: vi.fn(),
   mockRemoveEquipmentCatalogItem: vi.fn(),
+  mockSaveRoomFacilityConfig: vi.fn(),
+  mockResetRoomFacilityConfig: vi.fn(),
   mockSendNewBookingEmail: vi.fn(),
   mockSendStatusUpdateEmail: vi.fn(),
   mockSendNewEquipmentBookingEmail: vi.fn(),
@@ -114,6 +118,22 @@ vi.mock('../hooks/useEquipmentBookings', () => ({
 
 vi.mock('../hooks/useEquipmentCatalog', () => ({
   useEquipmentCatalog: () => ({ items: mockCatalogItems.current, loading: false }),
+}));
+
+vi.mock('../hooks/useRoomFacilities', async () => {
+  const constants = await import('../utils/constants');
+  return {
+    useRoomFacilities: () => ({
+      facilities: {},
+      loading: false,
+      getDetails: (building, room) => ({ ...constants.getRoomDetails(building, room), customTags: [] }),
+    }),
+  };
+});
+
+vi.mock('../services/roomFacilitiesService', () => ({
+  saveRoomFacilityConfig: (...args) => mockSaveRoomFacilityConfig(...args),
+  resetRoomFacilityConfig: (...args) => mockResetRoomFacilityConfig(...args),
 }));
 
 vi.mock('../services/bookingService', () => ({
@@ -292,6 +312,8 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
     mockDeleteEquipmentBooking.mockResolvedValue();
     mockSaveEquipmentCatalogItem.mockResolvedValue('custom_item_1');
     mockRemoveEquipmentCatalogItem.mockResolvedValue();
+    mockSaveRoomFacilityConfig.mockResolvedValue({ id: 'building-1-main__board-room' });
+    mockResetRoomFacilityConfig.mockResolvedValue();
     mockSendNewBookingEmail.mockResolvedValue({ ok: true });
     mockSendStatusUpdateEmail.mockResolvedValue({ ok: true });
     mockSendNewEquipmentBookingEmail.mockResolvedValue({ ok: true });
@@ -766,7 +788,30 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
       expect(mockRemoveEquipmentCatalogItem).toHaveBeenCalledTimes(1);
     });
 
-    // TAB 4: Staff KPI & Reports — Presets, Category Filters & Full KPI PDF Export
+    // TAB 4: Room Equipment Tags — Open Edit Tags modal, add a custom tag, and save
+    fireEvent.click(document.getElementById('tab-manage-room-tags'));
+    expect(screen.getByText(/Classroom Equipment Tags & Facilities/i)).toBeInTheDocument();
+    const editTagButtons = screen.getAllByRole('button', { name: /Edit Tags/i });
+    fireEvent.click(editTagButtons[0]);
+
+    const roomTagsModal = screen.getByRole('dialog');
+    expect(within(roomTagsModal).getByText(/Edit Room Tags — Board Room/i)).toBeInTheDocument();
+    fireEvent.change(within(roomTagsModal).getByLabelText(/Additional Equipment Tags/i), {
+      target: { value: 'Smart Board' },
+    });
+    fireEvent.click(within(roomTagsModal).getByRole('button', { name: /\+ Add Tag/i }));
+    expect(within(roomTagsModal).getByText('Smart Board')).toBeInTheDocument();
+    fireEvent.click(within(roomTagsModal).getByRole('button', { name: /Save Room Tags/i }));
+    await waitFor(() => {
+      expect(mockSaveRoomFacilityConfig).toHaveBeenCalledWith(
+        'Building 1 (Main)',
+        'Board Room',
+        expect.objectContaining({ customTags: ['Smart Board'] }),
+        'disitha@scot.lk'
+      );
+    });
+
+    // TAB 5: Staff KPI & Reports — Presets, Category Filters & Full KPI PDF Export
     fireEvent.click(document.getElementById('tab-staff-tracking'));
     expect(screen.getByText(/Supporting Staff KPI & Operations Analysis/i)).toBeInTheDocument();
     expect(screen.getByText(/Overall SLA Grade/i)).toBeInTheDocument();

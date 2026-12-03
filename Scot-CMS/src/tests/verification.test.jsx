@@ -49,6 +49,14 @@ vi.mock('../hooks/useEquipmentCatalog', () => ({
   }),
 }));
 
+vi.mock('../hooks/useRoomFacilities', () => ({
+  useRoomFacilities: () => ({
+    facilities: {},
+    loading: false,
+    getDetails: (building, room) => ({ ...getRoomDetails(building, room), customTags: [] }),
+  }),
+}));
+
 // Mock Firestore booking services
 vi.mock('../services/bookingService', () => ({
   subscribeToAllBookings: vi.fn((cb) => {
@@ -406,7 +414,7 @@ describe('End-to-End Requirement Verification', () => {
 
     expect(screen.getByText('Book Equipment')).toBeInTheDocument();
     expect(screen.getByText(/Active Equipment Bookings/i)).toBeInTheDocument();
-    expect(screen.getByText(/Equipment Usage Summary/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Equipment Usage Summary/i)).not.toBeInTheDocument();
     expect(screen.getAllByText('Generator').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Projector').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Extension Cord').length).toBeGreaterThan(0);

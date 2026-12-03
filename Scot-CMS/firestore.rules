@@ -118,6 +118,18 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // ─── Room Facilities & Equipment Tags (Admin-managed per classroom) ───
+    match /room_facilities/{roomId} {
+      allow read:  if true;
+      allow write: if isAdmin();
+    }
+
+    // ─── Equipment Day-Before Reminders (Written by backend Admin SDK) ────
+    match /equipment_reminders/{reminderId} {
+      allow read:  if isAdmin();
+      allow write: if false;
+    }
+
     // ─── Room Locks (Concurrency — internal portal only) ──────────────────
     match /room_locks/{lockId} {
       allow read, write: if isScotUser();

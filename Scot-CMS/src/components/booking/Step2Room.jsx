@@ -2,10 +2,12 @@
 
 import React from 'react';
 import { AcademicCapIcon } from '@heroicons/react/24/outline';
-import { BUILDINGS, getRoomDetails } from '../../utils/constants';
+import { BUILDINGS } from '../../utils/constants';
+import { useRoomFacilities } from '../../hooks/useRoomFacilities';
 import RoomFacilityTags, { RoomCapacityBadge } from './RoomFacilityTags';
 
 const Step2Room = ({ formData, update, onNext, onBack }) => {
+  const { getDetails } = useRoomFacilities();
   const rooms = BUILDINGS[formData.building] || [];
 
   return (
@@ -37,7 +39,7 @@ const Step2Room = ({ formData, update, onNext, onBack }) => {
       <div className="grid sm:grid-cols-2 gap-3.5">
         {rooms.map(room => {
           const selected = formData.rooms?.includes(room);
-          const details = getRoomDetails(formData.building, room);
+          const details = getDetails(formData.building, room);
 
           return (
             <button
