@@ -145,6 +145,7 @@ export const validateEquipmentBooking = ({
   location,
   locationOption,
   duplicateItemReasons,
+  roomFacilities = null,
   bookForEmails,
   supervisorEmail,
 }) => {
@@ -187,8 +188,8 @@ export const validateEquipmentBooking = ({
     errors.location = 'Please specify where the equipment will be used.';
   }
 
-  // Require justification reason whenever selected equipment already exists in the chosen classroom
-  const overlaps = findRoomEquipmentOverlaps(locationOption || location, items);
+  // Require justification reason whenever selected room-checked equipment (Monitor, Projector, Extension Cord) already exists in the chosen classroom
+  const overlaps = findRoomEquipmentOverlaps(locationOption || location, items, roomFacilities);
   if (overlaps.length > 0) {
     const missing = overlaps.filter((ov) => {
       const txt = (duplicateItemReasons?.[ov.itemId] || '').trim();

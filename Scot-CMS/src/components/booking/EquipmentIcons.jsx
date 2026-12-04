@@ -2,7 +2,11 @@
 // Custom animated SVG equipment icons & tactile hardware chips matching RoomFacilityTags.
 
 import React from 'react';
-import { AnimatedProjectorIcon } from './RoomFacilityTags';
+import {
+  AnimatedMonitorIcon,
+  AnimatedProjectorIcon,
+  AnimatedChromecastIcon,
+} from './RoomFacilityTags';
 
 /* ── Custom Animated Equipment SVG Icons ─────────────────────────────────── */
 
@@ -154,6 +158,12 @@ export const AnimatedWhiteboardIcon = ({ active = true, className = 'w-5 h-5' })
 /* ── Equipment Style & Icon Resolver ─────────────────────────────────────── */
 
 const EQUIPMENT_VISUALS = {
+  monitor: {
+    Icon: AnimatedMonitorIcon,
+    wellClass: 'bg-sky-400/[0.14] text-sky-300 ring-1 ring-sky-400/30',
+    dotClass: 'bg-sky-400',
+    categoryColor: 'text-sky-300',
+  },
   generator: {
     Icon: AnimatedGeneratorIcon,
     wellClass: 'bg-amber-400/[0.12] text-amber-300 ring-1 ring-amber-400/25',
@@ -162,15 +172,21 @@ const EQUIPMENT_VISUALS = {
   },
   projector: {
     Icon: AnimatedProjectorIcon,
-    wellClass: 'bg-indigo-400/[0.12] text-indigo-300 ring-1 ring-indigo-400/25',
+    wellClass: 'bg-indigo-400/[0.14] text-indigo-300 ring-1 ring-indigo-400/30',
     dotClass: 'bg-indigo-400',
     categoryColor: 'text-indigo-300',
   },
   'extension-cord': {
     Icon: AnimatedExtensionCordIcon,
-    wellClass: 'bg-emerald-400/[0.12] text-emerald-300 ring-1 ring-emerald-400/25',
+    wellClass: 'bg-emerald-400/[0.14] text-emerald-300 ring-1 ring-emerald-400/30',
     dotClass: 'bg-emerald-400',
     categoryColor: 'text-emerald-300',
+  },
+  chromecast: {
+    Icon: AnimatedChromecastIcon,
+    wellClass: 'bg-amber-400/[0.14] text-amber-300 ring-1 ring-amber-400/30',
+    dotClass: 'bg-amber-400',
+    categoryColor: 'text-amber-300',
   },
   camera: {
     Icon: AnimatedCameraIcon,
@@ -211,20 +227,40 @@ const EQUIPMENT_VISUALS = {
 };
 
 const NAME_TO_ID = {
+  monitor: 'monitor',
   generator: 'generator',
   projector: 'projector',
   'extension cord': 'extension-cord',
+  'power extension': 'extension-cord',
+  'power extension cable': 'extension-cord',
+  chromecast: 'chromecast',
   camera: 'camera',
   tripod: 'tripod',
+  'tripod / camera': 'camera',
   'pa / sound system': 'pa-system',
+  'sound system': 'pa-system',
   'wireless microphone': 'wireless-mic',
   'hdmi / vga cable kit': 'hdmi-cable',
   'portable whiteboard': 'portable-whiteboard',
+  whiteboard: 'portable-whiteboard',
 };
 
 export const getEquipmentVisual = (idOrName = '') => {
   const key = String(idOrName).toLowerCase().trim();
-  const resolvedId = EQUIPMENT_VISUALS[key] ? key : NAME_TO_ID[key];
+  let resolvedId = EQUIPMENT_VISUALS[key] ? key : NAME_TO_ID[key];
+  if (!resolvedId) {
+    if (key.includes('monitor')) resolvedId = 'monitor';
+    else if (key.includes('projector')) resolvedId = 'projector';
+    else if (key.includes('extension')) resolvedId = 'extension-cord';
+    else if (key.includes('chromecast')) resolvedId = 'chromecast';
+    else if (key.includes('sound') || key.includes('speaker') || key.includes('pa ')) resolvedId = 'pa-system';
+    else if (key.includes('whiteboard')) resolvedId = 'portable-whiteboard';
+    else if (key.includes('tripod')) resolvedId = 'tripod';
+    else if (key.includes('camera')) resolvedId = 'camera';
+    else if (key.includes('mic')) resolvedId = 'wireless-mic';
+    else if (key.includes('hdmi') || key.includes('vga')) resolvedId = 'hdmi-cable';
+    else if (key.includes('generator')) resolvedId = 'generator';
+  }
   return (
     EQUIPMENT_VISUALS[resolvedId] || {
       Icon: AnimatedGeneratorIcon,

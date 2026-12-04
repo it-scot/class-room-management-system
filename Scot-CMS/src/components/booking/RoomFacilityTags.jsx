@@ -230,7 +230,7 @@ const buildFacilityItems = (details, variant) => {
     {
       key: 'power',
       available: !!details.powerExtension,
-      label: variant === 'detailed' ? 'Power Extension Cable' : 'Power Extension',
+      label: variant === 'detailed' ? 'Extension Cord (Power Extension)' : 'Extension Cord',
       sublabel: details.powerExtension ? 'Multi-Socket' : 'Not installed',
       shortTag: 'AC',
       Icon: AnimatedPowerIcon,

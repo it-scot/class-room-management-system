@@ -36,8 +36,12 @@ import {
   findAvailableEquippedRooms,
   findEquipmentTimeOverlaps,
   findRoomBookingTimeConflicts,
+  findRoomsWithEquipmentItem,
+  isRoomOverlapCheckedEquipment,
+  hasRoomOverlapCheckedItems,
   isGeneratorOnlyItems,
 } from '../utils/constants';
+import { slugifyEquipmentId } from '../services/equipmentCatalogService';
 import {
   getMinEquipmentBookingDate,
   isBeforeMinEquipmentBookingDate,
@@ -84,8 +88,55 @@ const BookEquipmentPage = () => {
 
   const { bookings: allBookings, loading: bookingsLoading } = useAllEquipmentBookings();
   const { bookings: allRoomBookings } = useAllBookings();
-  const { items: catalogItems } = useEquipmentCatalog();
-  const { getDetails: getLiveRoomDetails } = useRoomFacilities();
+  const { items: rawCatalogItems } = useEquipmentCatalog();
+  const { facilities: roomFacilities, getDetails: getLiveRoomDetails } = useRoomFacilities();
+
+  // Connect Book Room live equipment tags with Book Equipment catalog so any custom room tag
+  // added on a classroom also appears as a selectable item here.
+  const catalogItems = useMemo(() => {
+    const existingIds = new Set();
+    const existingNames = new Set();
+    const list = (rawCatalogItems || []).map((item) => {
+      if (item.id) existingIds.add(String(item.id).toLowerCase());
+      if (item.name) existingNames.add(String(item.name).trim().toLowerCase());
+      return item;
+    });
+
+    const roomTagExtras = [];
+    Object.values(roomFacilities || {}).forEach((roomsMap) => {
+      Object.values(roomsMap || {}).forEach((details) => {
+        (details?.customTags || []).forEach((tag) => {
+          const clean = String(tag || '').trim();
+          if (!clean) return;
+          const nameKey = clean.toLowerCase();
+          const slug = slugifyEquipmentId(clean);
+          if (existingNames.has(nameKey) || existingIds.has(slug)) return;
+          existingNames.add(nameKey);
+          existingIds.add(slug);
+          roomTagExtras.push({
+            id: slug,
+            name: clean,
+            category: 'Room Equipment',
+            description: 'Synced from Book Room classroom equipment tags',
+            maxQuantity: 1,
+            tags: ['Room Tag', 'Synced'],
+            fromRoomTag: true,
+          });
+        });
+      });
+    });
+
+    return [...list, ...roomTagExtras];
+  }, [rawCatalogItems, roomFacilities]);
+
+  // Live map of how many campus rooms include each catalog item as a built-in/custom room tag
+  const roomsByCatalogItemId = useMemo(() => {
+    const map = {};
+    catalogItems.forEach((item) => {
+      map[item.id] = findRoomsWithEquipmentItem(item, roomFacilities);
+    });
+    return map;
+  }, [catalogItems, roomFacilities]);
 
   const [activeTab, setActiveTab] = useState('book'); // 'book' | 'list'
   const [step, setStep] = useState(0);
@@ -131,6 +182,8 @@ const BookEquipmentPage = () => {
     locationOption: '',
     customLocation: '',
     location: '',
+    assignedRoomBookingId: '',
+    assignedRoomSummary: '',
     duplicateItemReasons: {},
     availableRoomsOverrideReason: '',
     department: '',
@@ -145,11 +198,61 @@ const BookEquipmentPage = () => {
   const update = (fields) => setFormData(prev => ({ ...prev, ...fields }));
   const clearErr = (field) => setErrors(e => { const n = { ...e }; delete n[field]; return n; });
 
-  // Detect simplified Generator-only booking mode
+  // Detect simplified Generator-only mode vs Room-Checked (Monitor/Projector/Extension Cord) vs Portable-Only mode
   const isGeneratorOnlyBooking = useMemo(
     () => isGeneratorOnlyItems(formData.items),
     [formData.items]
   );
+
+  const hasRoomCheckedItems = useMemo(
+    () => hasRoomOverlapCheckedItems(formData.items),
+    [formData.items]
+  );
+
+  const isPortableOnlyBooking = useMemo(
+    () => formData.items.length > 0 && !isGeneratorOnlyBooking && !hasRoomCheckedItems,
+    [formData.items.length, isGeneratorOnlyBooking, hasRoomCheckedItems]
+  );
+
+  // Current user's active booked rooms so they can view a summary and assign portable equipment directly to their room allocation
+  const userBookedRooms = useMemo(() => {
+    const myUid = user?.uid;
+    const myEmail = (user?.email || '').trim().toLowerCase();
+    const today = todayStr();
+
+    return (allRoomBookings || [])
+      .filter((b) => {
+        if (!b || b.status === BOOKING_STATUS.CANCELLED || b.status === BOOKING_STATUS.REJECTED) {
+          return false;
+        }
+        if (b.date && b.date < today) return false;
+        const emailMatches =
+          (myEmail && String(b.userEmail || '').trim().toLowerCase() === myEmail) ||
+          (myEmail && Array.isArray(b.bookForEmails) && b.bookForEmails.some((e) => String(e).trim().toLowerCase() === myEmail)) ||
+          (myEmail && String(b.bookedFor || '').toLowerCase().includes(myEmail));
+        const uidMatches = Boolean(myUid && b.userId === myUid);
+        return uidMatches || emailMatches;
+      })
+      .map((b) => {
+        const bShort = String(b.building || '').replace(/\s*\(.+\)/, '').trim();
+        const venueLabel = bShort && b.room ? `${bShort} - ${b.room}` : (b.room || b.building || '');
+        const matchesSelectedDate = Boolean(formData.date && b.date === formData.date);
+        const meetsAdvanceRule = Boolean(b.date && !isBeforeMinEquipmentBookingDate(b.date));
+        return {
+          ...b,
+          buildingShort: bShort,
+          venueLabel,
+          matchesSelectedDate,
+          meetsAdvanceRule,
+        };
+      })
+      .sort((a, b) => {
+        if (a.matchesSelectedDate !== b.matchesSelectedDate) {
+          return a.matchesSelectedDate ? -1 : 1;
+        }
+        return `${a.date || ''} ${a.startTime || ''}`.localeCompare(`${b.date || ''} ${b.startTime || ''}`);
+      });
+  }, [allRoomBookings, user, formData.date]);
 
   // Built-in classroom equipment lookup & overlap detection for selected Venue / Location (live admin-managed tags)
   const selectedVenueInfo = useMemo(() => {
@@ -161,12 +264,13 @@ const BookEquipmentPage = () => {
     };
   }, [formData.locationOption, getLiveRoomDetails]);
 
+  // ONLY check Monitor, Projector, Extension Cord for built-in classroom overlaps (live roomFacilities)
   const roomEquipmentOverlaps = useMemo(
-    () => findRoomEquipmentOverlaps(formData.locationOption, formData.items),
-    [formData.locationOption, formData.items]
+    () => findRoomEquipmentOverlaps(formData.locationOption, formData.items, roomFacilities),
+    [formData.locationOption, formData.items, roomFacilities]
   );
 
-  // Scenario 1: Check if the requested classroom/location is ALREADY booked & overlaps the chosen time frame
+  // Scenario 1: ONLY check room booking time conflicts for Monitor, Projector, Extension Cord
   const roomTimeConflicts = useMemo(
     () =>
       findRoomBookingTimeConflicts({
@@ -176,11 +280,12 @@ const BookEquipmentPage = () => {
         startTime: formData.startTime,
         endTime: formData.endTime,
         roomBookings: allRoomBookings,
+        items: formData.items,
       }),
-    [formData.locationOption, formData.location, formData.date, formData.startTime, formData.endTime, allRoomBookings]
+    [formData.locationOption, formData.location, formData.date, formData.startTime, formData.endTime, allRoomBookings, formData.items]
   );
 
-  // Strict time-slot overlap check for selected equipment (date + time + stock + venue)
+  // Strict time-slot overlap check ONLY for Monitor, Projector, Extension Cord (and Generator)
   const equipmentTimeOverlaps = useMemo(
     () =>
       findEquipmentTimeOverlaps({
@@ -195,7 +300,7 @@ const BookEquipmentPage = () => {
     [formData.items, formData.date, formData.startTime, formData.endTime, formData.location, allBookings, catalogItems]
   );
 
-  // Smart Room Suggestion: campus rooms that ALREADY have requested built-in equipment missing from the chosen location
+  // Smart Room Suggestion: ONLY for Monitor, Projector, Extension Cord missing from chosen location (live roomFacilities)
   const availableEquippedRooms = useMemo(
     () =>
       roomTimeConflicts.length > 0
@@ -207,8 +312,9 @@ const BookEquipmentPage = () => {
             endTime: formData.endTime,
             roomBookings: allRoomBookings,
             excludeVenueOption: formData.locationOption,
+            roomFacilities,
           }),
-    [roomTimeConflicts.length, formData.items, formData.date, formData.startTime, formData.endTime, allRoomBookings, formData.locationOption]
+    [roomTimeConflicts.length, formData.items, formData.date, formData.startTime, formData.endTime, allRoomBookings, formData.locationOption, roomFacilities]
   );
 
   const freeSlotEquippedRooms = useMemo(
@@ -225,13 +331,22 @@ const BookEquipmentPage = () => {
     roomTimeConflicts.length === 0 && availableEquippedRooms.length > 0;
 
   // Unified priority evaluator whenever Date, Time, or Location changes on Step 1:
+  // Applies ONLY when room-checked equipment (Monitor, Projector, Extension Cord) is selected:
   // 1) Room already booked & overlapping time -> Hard-block conflict popup
   // 2) Selected location lacks requested built-in equipment while equipped rooms exist -> Available Rooms popup
   // 3) Selected free classroom already has requested built-in equipment -> Duplicate Equipment popup
   const evaluateBookingConstraints = (patch = {}, { forceSuggestionPopup = true } = {}) => {
     const next = { ...formData, ...patch };
 
-    // Priority 1: Room time overlap hard-block
+    // Portable items (Camera, Tripod, Sound System, Portable Whiteboard, etc.) skip all room/overlap interference
+    if (!hasRoomOverlapCheckedItems(next.items)) {
+      setRoomTimeConflictModalOpen(false);
+      setRoomSuggestionModalOpen(false);
+      setDuplicateModalOpen(false);
+      return;
+    }
+
+    // Priority 1: Room time overlap hard-block (Monitor, Projector, Extension Cord only)
     const roomConflicts = findRoomBookingTimeConflicts({
       locationOption: next.locationOption,
       location: next.location,
@@ -239,6 +354,7 @@ const BookEquipmentPage = () => {
       startTime: next.startTime,
       endTime: next.endTime,
       roomBookings: allRoomBookings,
+      items: next.items,
     });
     if (roomConflicts.length > 0) {
       setRoomTimeConflictModalOpen(true);
@@ -264,6 +380,7 @@ const BookEquipmentPage = () => {
         endTime: next.endTime,
         roomBookings: allRoomBookings,
         excludeVenueOption: next.locationOption,
+        roomFacilities,
       });
       if (matchingRooms.length > 0) {
         setDuplicateModalOpen(false);
@@ -277,7 +394,7 @@ const BookEquipmentPage = () => {
     setRoomSuggestionModalOpen(false);
 
     // Priority 3: Chosen free classroom already has built-in equipment matching requested item(s)
-    const dupOverlaps = findRoomEquipmentOverlaps(next.locationOption, next.items);
+    const dupOverlaps = findRoomEquipmentOverlaps(next.locationOption, next.items, roomFacilities);
     const hasUnansweredDup = dupOverlaps.some(
       (ov) => ((next.duplicateItemReasons || {})[ov.itemId] || '').trim().length < 3
     );
@@ -287,6 +404,84 @@ const BookEquipmentPage = () => {
     } else if (dupOverlaps.length === 0) {
       setDuplicateModalOpen(false);
     }
+  };
+
+  const handleAssignUserBookedRoom = (roomBooking) => {
+    if (!roomBooking) return;
+    if (roomBooking.date && isBeforeMinEquipmentBookingDate(roomBooking.date)) {
+      toast.error(
+        `This room booking is on ${formatDate(roomBooking.date)}, which is within the 3-day advance equipment notice window (earliest: ${formatDate(minEqDate)}).`
+      );
+      return;
+    }
+
+    // Re-check daily stock availability if assigning to a different date
+    const targetDate = roomBooking.date || formData.date;
+    for (const sel of formData.items) {
+      const catalogMatch = catalogItems.find((c) => c.id === sel.id || c.name === sel.name);
+      if (catalogMatch) {
+        const { totalQty, remainingQty } = getAvailabilityForDate(catalogMatch, targetDate);
+        if (Number(sel.quantity || 1) > remainingQty) {
+          toast.error(
+            `${sel.name} only has ${remainingQty} of ${totalQty} unit(s) available on ${formatDate(targetDate)}.`
+          );
+          return;
+        }
+      }
+    }
+
+    const venueLabel = roomBooking.venueLabel;
+    const isKnownReason = BOOKING_REASONS.includes(roomBooking.reason);
+    const nextReasonCategory = isKnownReason
+      ? roomBooking.reason
+      : roomBooking.reason
+        ? 'Other'
+        : formData.reasonCategory;
+    const nextCustomReason = !isKnownReason && roomBooking.reason ? roomBooking.reason : formData.customReason;
+
+    const existingEmails = formData.bookForEmails || [];
+    const roomEmails = Array.isArray(roomBooking.bookForEmails) && roomBooking.bookForEmails.length > 0
+      ? roomBooking.bookForEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean)
+      : roomBooking.bookedFor
+        ? String(roomBooking.bookedFor)
+            .split(',')
+            .map((e) => e.trim().toLowerCase())
+            .filter((e) => validateDomain(e))
+        : [];
+    const nextEmails = existingEmails.length > 0 ? existingEmails : roomEmails;
+
+    const summaryText = `${venueLabel} · ${formatDate(targetDate)} (${roomBooking.startTime}–${roomBooking.endTime})${
+      roomBooking.reason ? ` · ${roomBooking.reason}` : ''
+    }`;
+
+    update({
+      assignedRoomBookingId: roomBooking.id,
+      assignedRoomSummary: summaryText,
+      date: targetDate,
+      startTime: roomBooking.startTime || formData.startTime,
+      endTime: roomBooking.endTime || formData.endTime,
+      locationOption: venueLabel,
+      customLocation: '',
+      location: venueLabel,
+      department: roomBooking.department || formData.department,
+      reasonCategory: nextReasonCategory,
+      customReason: nextCustomReason,
+      reason: roomBooking.reason || formData.reason,
+      supervisorEmail:
+        roomBooking.supervisorEmail && SUPERVISOR_EMAILS.includes(roomBooking.supervisorEmail.toLowerCase())
+          ? roomBooking.supervisorEmail.toLowerCase()
+          : formData.supervisorEmail,
+      bookForEmails: nextEmails,
+    });
+    setErrors({});
+    toast.success(`Assigned to your booked room: ${venueLabel} (${roomBooking.startTime}–${roomBooking.endTime})`);
+  };
+
+  const handleClearAssignedRoom = () => {
+    update({
+      assignedRoomBookingId: '',
+      assignedRoomSummary: '',
+    });
   };
 
   const handleChooseAnotherLocation = () => {
@@ -357,7 +552,7 @@ const BookEquipmentPage = () => {
     update({ items: remaining, duplicateItemReasons: nextReasons });
     clearErr('duplicateItemReasons');
 
-    const remainingOverlaps = findRoomEquipmentOverlaps(formData.locationOption, remaining);
+    const remainingOverlaps = findRoomEquipmentOverlaps(formData.locationOption, remaining, roomFacilities);
     if (remainingOverlaps.length === 0) {
       setDuplicateModalOpen(false);
       setDuplicateModalError('');
@@ -681,6 +876,7 @@ const BookEquipmentPage = () => {
     const { valid, errors: errs } = validateEquipmentBooking({
       ...formData,
       bookForEmails: emails,
+      roomFacilities,
     });
 
     // Scenario 1: Hard-block if chosen classroom is already booked & overlaps requested time
@@ -740,7 +936,7 @@ const BookEquipmentPage = () => {
   };
 
   const handleSubmit = async () => {
-    // 0. Re-verify live room time conflict before saving
+    // 0. Re-verify live room time conflict before saving (Monitor, Projector, Extension Cord only)
     const liveRoomConflicts = findRoomBookingTimeConflicts({
       locationOption: formData.locationOption,
       location: formData.location,
@@ -748,6 +944,7 @@ const BookEquipmentPage = () => {
       startTime: formData.startTime,
       endTime: formData.endTime,
       roomBookings: allRoomBookings,
+      items: formData.items,
     });
     if (liveRoomConflicts.length > 0) {
       setStep(1);
@@ -851,6 +1048,12 @@ const BookEquipmentPage = () => {
         startTime: formData.startTime,
         endTime: formData.endTime,
         location: formData.location.trim(),
+        ...(formData.assignedRoomBookingId
+          ? {
+              assignedRoomBookingId: formData.assignedRoomBookingId,
+              assignedRoomSummary: formData.assignedRoomSummary || formData.location.trim(),
+            }
+          : {}),
         department: formData.department,
         reason: resolvedReason,
         specialRequirement: (formData.specialRequirement || '').trim(),
@@ -893,6 +1096,8 @@ const BookEquipmentPage = () => {
         locationOption: '',
         customLocation: '',
         location: '',
+        assignedRoomBookingId: '',
+        assignedRoomSummary: '',
         duplicateItemReasons: {},
         availableRoomsOverrideReason: '',
         department: '',
@@ -1196,11 +1401,42 @@ const BookEquipmentPage = () => {
                   </div>
                 )}
 
+                {/* Color Legend: Room-Checked Equipment vs Direct Portable Equipment */}
+                <div
+                  id="equipment-color-legend"
+                  className="grid sm:grid-cols-2 gap-2.5 text-xs"
+                >
+                  <div className="rounded-xl bg-amber-500/[0.11] border border-amber-400/40 px-3.5 py-2.5 flex items-start gap-2.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0 mt-1 shadow-[0_0_8px_rgba(251,191,36,0.7)]" />
+                    <div>
+                      <p className="font-bold text-amber-200">
+                        Room-Checked Equipment (Monitor, Projector, Extension Cord)
+                      </p>
+                      <p className="text-[11px] text-amber-100/75 mt-0.5 leading-snug">
+                        Highlighted in amber — checks room schedules, time-slot overlaps &amp; built-in classroom tags.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-teal-500/[0.09] border border-teal-400/35 px-3.5 py-2.5 flex items-start gap-2.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0 mt-1 shadow-[0_0_8px_rgba(45,212,191,0.7)]" />
+                    <div>
+                      <p className="font-bold text-teal-200">
+                        Portable / Direct Booking (Camera, Tripod, Sound System, Whiteboard…)
+                      </p>
+                      <p className="text-[11px] text-teal-100/75 mt-0.5 leading-snug">
+                        No overlap interference — assign directly to your booked room allocation within daily stock qty.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Sculpted Hardware Equipment Cards */}
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {visibleCatalogItems.map(item => {
                     const selectedItem = formData.items.find(i => i.id === item.id);
                     const isSelected = !!selectedItem;
+                    const isRoomChecked = isRoomOverlapCheckedEquipment(item);
+                    const linkedRooms = roomsByCatalogItemId[item.id] || [];
                     const { Icon, wellClass, dotClass } = getEquipmentVisual(item.id || item.name);
                     const { totalQty, remainingQty, isFullyBooked } = getAvailabilityForDate(item, formData.date);
 
@@ -1209,6 +1445,7 @@ const BookEquipmentPage = () => {
                     return (
                       <div
                         key={item.id}
+                        data-equipment-tier={isRoomChecked ? 'room-checked' : 'portable'}
                         onClick={() => toggleItem(item)}
                         role="button"
                         tabIndex={isFullyBooked ? -1 : 0}
@@ -1223,9 +1460,13 @@ const BookEquipmentPage = () => {
                         className={`group relative p-4 rounded-2xl border text-left transition-all duration-200 flex flex-col gap-3 ${
                           isFullyBooked
                             ? 'border-red-500/25 bg-[#0b1020]/70 opacity-65 cursor-not-allowed'
+                            : isRoomChecked
+                            ? isSelected
+                              ? 'border-amber-400 bg-gradient-to-br from-amber-500/[0.24] via-amber-500/[0.12] to-orange-500/[0.14] shadow-lg shadow-amber-500/20 ring-1 ring-amber-400/50 cursor-pointer active:scale-[0.99]'
+                              : 'border-amber-400/45 bg-gradient-to-br from-amber-500/[0.13] via-[#13192c]/90 to-orange-500/[0.08] hover:border-amber-300/75 hover:from-amber-500/[0.18] cursor-pointer active:scale-[0.99]'
                             : isSelected
-                            ? 'border-primary-500/80 bg-primary-500/[0.11] shadow-lg shadow-primary-500/15 cursor-pointer active:scale-[0.99]'
-                            : 'border-white/[0.08] bg-[#0e1529]/70 hover:border-white/20 hover:bg-[#121b33]/90 cursor-pointer active:scale-[0.99]'
+                            ? 'border-teal-400/85 bg-teal-500/[0.13] shadow-lg shadow-teal-500/15 ring-1 ring-teal-400/40 cursor-pointer active:scale-[0.99]'
+                            : 'border-teal-400/20 bg-[#0d1527]/80 hover:border-teal-400/45 hover:bg-[#111d34]/90 cursor-pointer active:scale-[0.99]'
                         }`}
                       >
                         {/* Custom Hover Tooltip when all units are booked on the selected date */}
@@ -1247,20 +1488,28 @@ const BookEquipmentPage = () => {
                               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-200 ${
                                 isFullyBooked
                                   ? 'bg-white/5 text-slate-500 ring-1 ring-white/10'
+                                  : isRoomChecked
+                                  ? 'group-hover:scale-105 bg-amber-400/[0.18] text-amber-300 ring-1 ring-amber-400/40'
                                   : `group-hover:scale-105 ${wellClass}`
                               }`}
                             >
                               <Icon active={!isFullyBooked} className="w-5 h-5" />
                             </div>
                             <div className="min-w-0">
-                              <p className={`text-sm font-bold truncate ${isFullyBooked ? 'text-slate-400' : isSelected ? 'text-white' : 'text-slate-100'}`}>
+                              <p className={`text-sm font-bold truncate ${isFullyBooked ? 'text-slate-400' : isRoomChecked ? 'text-amber-50' : isSelected ? 'text-white' : 'text-slate-100'}`}>
                                 {item.name}
                               </p>
                               <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                                  <span className={`w-1.5 h-1.5 rounded-full ${isFullyBooked ? 'bg-slate-500' : dotClass}`} />
-                                  <span>{item.category}</span>
-                                </span>
+                                {isRoomChecked ? (
+                                  <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                                    Room-Checked
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                                    <span className={`w-1.5 h-1.5 rounded-full ${isFullyBooked ? 'bg-slate-500' : dotClass}`} />
+                                    <span>{item.category}</span>
+                                  </span>
+                                )}
                                 {isFullyBooked ? (
                                   <span className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 border border-red-400/30 px-2 py-0.5 text-[10px] font-bold text-red-300">
                                     0/{totalQty} left · Fully Booked
@@ -1282,7 +1531,11 @@ const BookEquipmentPage = () => {
                             isFullyBooked
                               ? 'border-red-500/30 bg-red-500/10'
                               : isSelected
-                              ? 'bg-primary-500 border-primary-500 shadow-sm shadow-primary-500/50'
+                              ? isRoomChecked
+                                ? 'bg-amber-500 border-amber-400 shadow-sm shadow-amber-500/50'
+                                : 'bg-teal-500 border-teal-400 shadow-sm shadow-teal-500/50'
+                              : isRoomChecked
+                              ? 'border-amber-400/45 group-hover:border-amber-300'
                               : 'border-white/20 group-hover:border-white/35'
                           }`}>
                             {isFullyBooked ? (
@@ -1299,12 +1552,21 @@ const BookEquipmentPage = () => {
 
                         <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-white/[0.07]">
                           <div className="flex flex-wrap gap-1.5">
+                            {linkedRooms.length > 0 && (
+                              <span
+                                title={`Built into: ${linkedRooms.map((r) => r.venueLabel).join(', ')}`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 tracking-tight"
+                              >
+                                <BuildingOffice2Icon className="w-3 h-3 text-sky-300" />
+                                In {linkedRooms.length} room{linkedRooms.length === 1 ? '' : 's'}
+                              </span>
+                            )}
                             {(item.tags || []).map(tag => (
                               <span
                                 key={tag}
                                 className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0a1020]/90 px-2 py-1 text-[10px] font-medium text-slate-300 tracking-tight"
                               >
-                                <span className={`w-1 h-1 rounded-full ${isFullyBooked ? 'bg-slate-600' : dotClass}`} />
+                                <span className={`w-1 h-1 rounded-full ${isFullyBooked ? 'bg-slate-600' : isRoomChecked ? 'bg-amber-400' : dotClass}`} />
                                 {tag}
                               </span>
                             ))}
@@ -1378,11 +1640,17 @@ const BookEquipmentPage = () => {
 
                 <div>
                   <h2 className="text-xl font-bold text-white mb-1">
-                    {isGeneratorOnlyBooking ? 'Generator Booking Details' : 'Equipment Booking Details'}
+                    {isGeneratorOnlyBooking
+                      ? 'Generator Booking Details'
+                      : isPortableOnlyBooking
+                      ? 'Portable Equipment Details & Room Allocation'
+                      : 'Equipment Booking Details'}
                   </h2>
                   <p className="text-sm text-slate-400">
                     {isGeneratorOnlyBooking
                       ? 'Confirm time, Building 1 location, reason, and recipient details.'
+                      : isPortableOnlyBooking
+                      ? 'No room or time-overlap interference — assign directly to one of your booked rooms below, or choose any venue & time within daily stock.'
                       : 'Start by choosing your venue/location — we\'ll immediately show equipped classrooms & open times before you set your schedule.'}
                   </p>
                 </div>
@@ -1499,6 +1767,109 @@ const BookEquipmentPage = () => {
                   </>
                 ) : (
                   <>
+                {/* Portable Equipment: Show User's Booked Rooms Summary for 1-Click Room Allocation Assignment */}
+                {isPortableOnlyBooking && (
+                  <div
+                    id="user-booked-rooms-allocation-panel"
+                    className="rounded-2xl bg-teal-500/[0.09] border border-teal-400/35 p-4 space-y-3 animate-fade-in"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-start gap-2.5">
+                        <BuildingOffice2Icon className="w-5 h-5 text-teal-300 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="text-sm font-bold text-teal-100">
+                            Assign to Your Booked Room Allocation ({userBookedRooms.length})
+                          </p>
+                          <p className="text-xs text-teal-200/80 mt-0.5">
+                            Portable equipment can be booked without room/time overlap interference (subject only to daily stock quantity). Pick one of your booked rooms below to auto-fill its venue, schedule, and details.
+                          </p>
+                        </div>
+                      </div>
+                      {formData.assignedRoomBookingId && (
+                        <button
+                          type="button"
+                          onClick={handleClearAssignedRoom}
+                          className="text-xs font-semibold text-slate-300 hover:text-white underline shrink-0 self-start sm:self-center"
+                        >
+                          Clear Room Link
+                        </button>
+                      )}
+                    </div>
+
+                    {formData.assignedRoomBookingId && formData.assignedRoomSummary && (
+                      <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/40 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-emerald-100">
+                        <CheckCircleIcon className="w-4 h-4 text-emerald-300 shrink-0" />
+                        <span>
+                          <strong>Assigned Room:</strong> {formData.assignedRoomSummary}
+                        </span>
+                      </div>
+                    )}
+
+                    {userBookedRooms.length === 0 ? (
+                      <div className="rounded-xl bg-[#0b1120]/75 border border-white/10 px-3.5 py-3 text-xs text-slate-300">
+                        No active upcoming room bookings found under your account ({user?.email}). You can still select any venue, date, and time below without overlap interference.
+                      </div>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                        {userBookedRooms.map((rb) => {
+                          const isAssigned = formData.assignedRoomBookingId === rb.id;
+                          return (
+                            <div
+                              key={rb.id}
+                              className={`rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-all ${
+                                isAssigned
+                                  ? 'bg-emerald-500/15 border-emerald-400/50 ring-1 ring-emerald-400/30'
+                                  : rb.matchesSelectedDate
+                                  ? 'bg-[#0b1120]/85 border-teal-400/35'
+                                  : 'bg-[#0b1120]/65 border-white/10'
+                              }`}
+                            >
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-bold text-white text-xs sm:text-sm">
+                                    {rb.venueLabel}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/[0.07] text-slate-200 border border-white/10">
+                                    {formatDate(rb.date)} · {rb.startTime} – {rb.endTime}
+                                  </span>
+                                  {rb.matchesSelectedDate && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                                      Matches Selected Date
+                                    </span>
+                                  )}
+                                  {!rb.meetsAdvanceRule && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                                      Within 3-Day Window
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-300">
+                                  {rb.department ? <span className="text-primary-300 font-medium">{rb.department}</span> : null}
+                                  {rb.department && rb.reason ? ' · ' : ''}
+                                  <span>{rb.reason || 'Room Session'}</span>
+                                  {rb.bookedFor ? <span className="text-slate-400"> · For: {rb.bookedFor}</span> : null}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={!rb.meetsAdvanceRule}
+                                onClick={() => handleAssignUserBookedRoom(rb)}
+                                className={`btn-sm shrink-0 whitespace-nowrap ${
+                                  isAssigned
+                                    ? 'btn-success'
+                                    : 'btn-secondary border-teal-400/45 text-teal-100 hover:bg-teal-500/20 disabled:opacity-45 disabled:cursor-not-allowed'
+                                }`}
+                              >
+                                {isAssigned ? 'Assigned ✓' : 'Assign to This Room'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* 1. FIRST: Location / Venue Selection (Buildings & Classrooms + Other) */}
                 <div className="input-group">
                   <label className="input-label" htmlFor="eq-location">Venue / Location *</label>
@@ -1514,6 +1885,8 @@ const BookEquipmentPage = () => {
                         const nextPatch = {
                           locationOption: val,
                           location: nextLocation,
+                          assignedRoomBookingId: '',
+                          assignedRoomSummary: '',
                           availableRoomsOverrideReason: '',
                         };
                         update(nextPatch);
@@ -1594,7 +1967,7 @@ const BookEquipmentPage = () => {
                         )}
                         {selectedVenueInfo.details.powerExtension && (
                           <span className="px-2 py-0.5 rounded-md text-[11px] bg-teal-500/15 text-teal-300 border border-teal-500/25">
-                            Power Extension Cable ✓
+                            Extension Cord ✓
                           </span>
                         )}
                         {(selectedVenueInfo.details.customTags || []).map((tag) => (
@@ -2081,6 +2454,9 @@ const BookEquipmentPage = () => {
                     ['Date', formatDate(formData.date)],
                     ['Time', `${formData.startTime} – ${formData.endTime}`],
                     ['Venue / Location', formData.location],
+                    ...(formData.assignedRoomSummary
+                      ? [['Assigned Room Allocation', formData.assignedRoomSummary]]
+                      : []),
                     ...(roomEquipmentOverlaps.length > 0
                       ? [[
                           'Extra Equipment Justification',
@@ -2225,6 +2601,11 @@ const BookEquipmentPage = () => {
                       <p><span className="text-slate-500">Book For:</span> <span className="text-emerald-300">{b.bookedFor || b.userEmail}</span></p>
                       <p><span className="text-slate-500">Supervisor:</span> {b.supervisorEmail}</p>
                       <p><span className="text-slate-500">Reason:</span> {b.reason}</p>
+                      {b.assignedRoomSummary && (
+                        <p className="text-teal-300">
+                          <span className="text-teal-400 font-semibold">Assigned Room:</span> {b.assignedRoomSummary}
+                        </p>
+                      )}
                       {b.duplicateEquipmentNote && (
                         <p className="text-amber-300">
                           <span className="text-amber-500 font-semibold">Extra Equipment Reason:</span> {b.duplicateEquipmentNote}

@@ -377,6 +377,7 @@ const newBookingHtml = (b) => {
     <div class="field"><div class="lbl">Book For</div><div class="val">${escapeHtml(bookForStr)}</div></div>
     <div class="field"><div class="lbl">Supervisor</div><div class="val">${escapeHtml(b.supervisorEmail || '—')}</div></div>
     <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(b.reason || '—')}</div></div>
+    ${b.assignedRoomSummary ? `<div class="field"><div class="lbl">Assigned Room Allocation</div><div class="val" style="color:#5eead4">${escapeHtml(b.assignedRoomSummary)}</div></div>` : ''}
     ${b.duplicateEquipmentNote ? `<div class="field"><div class="lbl">Extra Equipment Justification</div><div class="val" style="color:#fb923c">${escapeHtml(b.duplicateEquipmentNote)}</div></div>` : ''}
     ${b.skippedAvailableRoomsReason ? `<div class="field"><div class="lbl">Reason for Skipping Available Equipped Rooms</div><div class="val" style="color:#f87171">${escapeHtml(b.skippedAvailableRoomsReason)}</div></div>` : ''}
     ${b.specialRequirement ? `<div class="field"><div class="lbl">Special Requirement</div><div class="val" style="color:#fbbf24">${escapeHtml(b.specialRequirement)}</div></div>` : ''}
@@ -405,6 +406,7 @@ const statusUpdateHtml = (b) => {
     </div>
     <hr class="divider"/>
     <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(b.reason || '—')}</div></div>
+    ${b.assignedRoomSummary ? `<div class="field"><div class="lbl">Assigned Room Allocation</div><div class="val" style="color:#5eead4">${escapeHtml(b.assignedRoomSummary)}</div></div>` : ''}
     ${b.duplicateEquipmentNote ? `<div class="field"><div class="lbl">Extra Equipment Justification</div><div class="val" style="color:#fb923c">${escapeHtml(b.duplicateEquipmentNote)}</div></div>` : ''}
     ${b.skippedAvailableRoomsReason ? `<div class="field"><div class="lbl">Reason for Skipping Available Equipped Rooms</div><div class="val" style="color:#f87171">${escapeHtml(b.skippedAvailableRoomsReason)}</div></div>` : ''}
     ${b.specialRequirement ? `<div class="field"><div class="lbl">Special Requirement</div><div class="val" style="color:#fbbf24">${escapeHtml(b.specialRequirement)}</div></div>` : ''}
@@ -434,6 +436,7 @@ const equipmentBookingHtml = (b, heading = 'Equipment Booking Confirmed') => {
     <div class="field"><div class="lbl">Book For</div><div class="val">${escapeHtml(bookForStr)}</div></div>
     <div class="field"><div class="lbl">Supervisor</div><div class="val">${escapeHtml(b.supervisorEmail || '—')}</div></div>
     <div class="field"><div class="lbl">Reason</div><div class="val">${escapeHtml(b.reason || '—')}</div></div>
+    ${b.assignedRoomSummary ? `<div class="field"><div class="lbl">Assigned Room Allocation</div><div class="val" style="color:#5eead4">${escapeHtml(b.assignedRoomSummary)}</div></div>` : ''}
     ${b.duplicateEquipmentNote ? `<div class="field"><div class="lbl">Extra Equipment Justification</div><div class="val" style="color:#fb923c">${escapeHtml(b.duplicateEquipmentNote)}</div></div>` : ''}
     ${b.skippedAvailableRoomsReason ? `<div class="field"><div class="lbl">Reason for Skipping Available Equipped Rooms</div><div class="val" style="color:#f87171">${escapeHtml(b.skippedAvailableRoomsReason)}</div></div>` : ''}
     ${b.specialRequirement ? `<div class="field"><div class="lbl">Special Requirement</div><div class="val" style="color:#fbbf24">${escapeHtml(b.specialRequirement)}</div></div>` : ''}
@@ -2125,19 +2128,48 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Equipment must be booked at least 3 days in advance.' });
     }
 
-    // Validate room booking overlap + equipment time-slot overlap & stock availability when Firebase Admin is configured
+    // Helper: ONLY Monitor, Projector, and Extension Cord enforce room/time-slot overlap checks
+    const isRoomOverlapCheckedItem = (item) => {
+      if (!item) return false;
+      if (item.roomOverlapChecked === true) return true;
+      const key = `${item.id || ''} ${item.name || ''}`.toLowerCase();
+      return key.includes('monitor') || key.includes('projector') || key.includes('extension');
+    };
+    const isGeneratorItem = (item) => {
+      const id = String(item?.id || '').trim().toLowerCase();
+      const name = String(item?.name || '').trim().toLowerCase();
+      return id === 'generator' || name === 'generator';
+    };
+    const DEFAULT_EQUIPMENT_STOCK = {
+      monitor: 4,
+      projector: 4,
+      'extension-cord': 10,
+      camera: 2,
+      tripod: 2,
+      'pa-system': 1,
+      'portable-whiteboard': 1,
+      chromecast: 2,
+      'wireless-mic': 4,
+      'hdmi-cable': 6,
+      generator: 1,
+    };
+    const hasRoomCheckedItems = booking.items.some(isRoomOverlapCheckedItem);
+
+    // Validate room booking overlap + equipment time-slot overlap / daily stock availability when Firebase Admin is configured
     if (hasFirebaseAdmin()) {
       try {
         const db = getFirestore();
         const [catalogSnap, dayBookingsSnap, dayRoomBookingsSnap] = await Promise.all([
           db.collection('equipment_catalog').get(),
           db.collection('equipment_bookings').where('date', '==', booking.date).get(),
-          db.collection('bookings').where('date', '==', booking.date).get(),
+          hasRoomCheckedItems
+            ? db.collection('bookings').where('date', '==', booking.date).get()
+            : Promise.resolve({ docs: [] }),
         ]);
 
-        // 0. Hard-block if the requested classroom/location already has an active overlapping room booking
+        // 0. Hard-block ONLY for Monitor / Projector / Extension Cord if requested classroom already has an overlapping room booking
         const normLoc = String(booking.location || '').trim().toLowerCase();
-        if (normLoc && dayRoomBookingsSnap?.docs?.length > 0) {
+        if (hasRoomCheckedItems && normLoc && dayRoomBookingsSnap?.docs?.length > 0) {
           for (const roomDoc of dayRoomBookingsSnap.docs) {
             const rb = roomDoc.data() || {};
             if (rb.status === 'Rejected' || rb.status === 'Cancelled') continue;
@@ -2158,7 +2190,7 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
           }
         }
 
-        const stockById = new Map();
+        const stockById = new Map(Object.entries(DEFAULT_EQUIPMENT_STOCK));
         const stockByName = new Map();
         catalogSnap.docs.forEach((doc) => {
           const d = doc.data() || {};
@@ -2170,36 +2202,49 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
           }
         });
 
-        const bookedById = new Map();
-        const bookedByName = new Map();
+        const overlapBookedById = new Map();
+        const overlapBookedByName = new Map();
+        const dailyBookedById = new Map();
+        const dailyBookedByName = new Map();
         const venueOverlapConflicts = [];
 
         dayBookingsSnap.docs.forEach((doc) => {
           if (doc.id === booking.id) return;
           const d = doc.data() || {};
           if (d.status === 'Rejected' || d.status === 'Cancelled') return;
-          // Only count overlapping time slots (same logic as room booking overlap check)
-          if (d.startTime && d.endTime && !timesOverlap(booking.startTime, booking.endTime, d.startTime, d.endTime)) {
-            return;
-          }
+
+          const overlapsTime =
+            !d.startTime ||
+            !d.endTime ||
+            timesOverlap(booking.startTime, booking.endTime, d.startTime, d.endTime);
           const sameVenue = normLoc && String(d.location || '').trim().toLowerCase() === normLoc;
+
           (Array.isArray(d.items) ? d.items : []).forEach((it) => {
             const q = Number(it.quantity || 1);
-            if (it.id) bookedById.set(it.id, (bookedById.get(it.id) || 0) + q);
-            if (it.name) {
-              const key = String(it.name).toLowerCase();
-              bookedByName.set(key, (bookedByName.get(key) || 0) + q);
-            }
-            if (sameVenue) {
-              const matchedReq = booking.items.find(
-                (reqItem) =>
-                  (reqItem.id && it.id && String(reqItem.id).toLowerCase() === String(it.id).toLowerCase()) ||
-                  (reqItem.name && it.name && String(reqItem.name).toLowerCase() === String(it.name).toLowerCase())
-              );
-              if (matchedReq) {
-                venueOverlapConflicts.push(
-                  `${matchedReq.name} is already booked at ${booking.location} during ${d.startTime}–${d.endTime} on ${booking.date}.`
+            const itId = it.id ? String(it.id).toLowerCase() : '';
+            const itName = it.name ? String(it.name).toLowerCase() : '';
+
+            // Always accumulate whole-day totals (used for portable items daily qty enforcement)
+            if (itId) dailyBookedById.set(itId, (dailyBookedById.get(itId) || 0) + q);
+            if (itName) dailyBookedByName.set(itName, (dailyBookedByName.get(itName) || 0) + q);
+
+            if (overlapsTime) {
+              if (itId) overlapBookedById.set(itId, (overlapBookedById.get(itId) || 0) + q);
+              if (itName) overlapBookedByName.set(itName, (overlapBookedByName.get(itName) || 0) + q);
+
+              // Same-venue overlap conflict ONLY applies to Monitor, Projector, Extension Cord, and Generator
+              if (sameVenue) {
+                const matchedReq = booking.items.find(
+                  (reqItem) =>
+                    (isRoomOverlapCheckedItem(reqItem) || isGeneratorItem(reqItem)) &&
+                    ((reqItem.id && itId && String(reqItem.id).toLowerCase() === itId) ||
+                      (reqItem.name && itName && String(reqItem.name).toLowerCase() === itName))
                 );
+                if (matchedReq) {
+                  venueOverlapConflicts.push(
+                    `${matchedReq.name} is already booked at ${booking.location} during ${d.startTime}–${d.endTime} on ${booking.date}.`
+                  );
+                }
               }
             }
           });
@@ -2214,19 +2259,26 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
 
         for (const item of booking.items) {
           const reqQty = Number(item.quantity || 1);
+          const idKey = String(item.id || '').toLowerCase();
           const nameKey = String(item.name || '').toLowerCase();
           const stock =
-            (item.id && stockById.has(item.id) ? stockById.get(item.id) : null) ??
+            (idKey && stockById.has(idKey) ? stockById.get(idKey) : null) ??
             (nameKey && stockByName.has(nameKey) ? stockByName.get(nameKey) : null);
 
           if (stock !== null) {
-            const alreadyUsed =
-              (item.id && bookedById.has(item.id) ? bookedById.get(item.id) : 0) ||
-              (nameKey && bookedByName.has(nameKey) ? bookedByName.get(nameKey) : 0);
+            const useOverlapMode = isRoomOverlapCheckedItem(item) || isGeneratorItem(item);
+            const usedIdMap = useOverlapMode ? overlapBookedById : dailyBookedById;
+            const usedNameMap = useOverlapMode ? overlapBookedByName : dailyBookedByName;
+            const alreadyUsed = Math.max(
+              idKey && usedIdMap.has(idKey) ? usedIdMap.get(idKey) : 0,
+              nameKey && usedNameMap.has(nameKey) ? usedNameMap.get(nameKey) : 0
+            );
             if (alreadyUsed + reqQty > stock) {
               return res.status(409).json({
                 ok: false,
-                error: `${item.name || 'Equipment'} has an overlapping booking during ${booking.startTime}–${booking.endTime} on ${booking.date} (${Math.max(0, stock - alreadyUsed)} of ${stock} units available).`,
+                error: useOverlapMode
+                  ? `${item.name || 'Equipment'} has an overlapping booking during ${booking.startTime}–${booking.endTime} on ${booking.date} (${Math.max(0, stock - alreadyUsed)} of ${stock} units available).`
+                  : `${item.name || 'Equipment'} daily limit reached on ${booking.date} — only ${Math.max(0, stock - alreadyUsed)} of ${stock} unit${stock === 1 ? '' : 's'} remaining for the day.`,
               });
             }
           }

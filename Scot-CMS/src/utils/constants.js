@@ -261,32 +261,130 @@ export const parseVenueRoom = (locationOption) => {
 };
 
 /**
- * Detect selected equipment items that are already built into the chosen classroom.
+ * Returns true ONLY for room-linked built-in equipment (Monitor, Projector, Extension Cord)
+ * that requires room-booking overlap checks, time-slot conflict checks, and equipped-room suggestions.
+ */
+export const isRoomOverlapCheckedEquipment = (item) => {
+  if (!item) return false;
+  if (item.roomOverlapChecked === true) return true;
+  const key = `${item.id || ''} ${item.name || ''}`.toLowerCase();
+  return (
+    key.includes('monitor') ||
+    key.includes('projector') ||
+    key.includes('extension')
+  );
+};
+
+export const filterRoomOverlapCheckedItems = (items = []) =>
+  Array.isArray(items) ? items.filter(isRoomOverlapCheckedEquipment) : [];
+
+export const hasRoomOverlapCheckedItems = (items = []) =>
+  filterRoomOverlapCheckedItems(items).length > 0;
+
+const isGeneratorItem = (item) => {
+  const id = String(item?.id || '').trim().toLowerCase();
+  const name = String(item?.name || '').trim().toLowerCase();
+  return id === 'generator' || name === 'generator';
+};
+
+const normalizeBuildingShort = (b) =>
+  String(b || '').replace(/\s*\(.+\)/, '').trim().toLowerCase();
+
+const resolveRoomDetailsFromMap = (building, room, roomFacilities = null) => {
+  if (roomFacilities && building && roomFacilities[building]?.[room]) {
+    return roomFacilities[building][room];
+  }
+  if (roomFacilities && room) {
+    const normB = normalizeBuildingShort(building);
+    for (const [bKey, roomsMap] of Object.entries(roomFacilities)) {
+      if (!normB || normalizeBuildingShort(bKey) === normB) {
+        if (roomsMap?.[room]) return roomsMap[room];
+      }
+    }
+  }
+  return getRoomDetails(building, room);
+};
+
+/**
+ * Match a catalog equipment item against a classroom's built-in flags and custom tags.
+ * Returns the matched built-in label string or null.
+ */
+export const matchEquipmentItemToRoomDetails = (item, details) => {
+  if (!item || !details) return null;
+  const key = `${item.id || ''} ${item.name || ''}`.toLowerCase();
+  const nameClean = String(item.name || '').trim().toLowerCase();
+
+  if (key.includes('projector') && details.hasProjector) {
+    return details.projector || 'Projector';
+  }
+  if (key.includes('extension') && details.powerExtension) {
+    return 'Power Extension Cable';
+  }
+  if (key.includes('monitor') && details.hasMonitor) {
+    return details.monitor || 'Monitor with HDMI';
+  }
+  if (key.includes('chromecast') && details.chromecast) {
+    return 'Chromecast';
+  }
+
+  // Also check live admin-managed custom tags on the room
+  const customTags = Array.isArray(details.customTags) ? details.customTags : [];
+  if (nameClean.length >= 3 && customTags.length > 0) {
+    const matchedTag = customTags.find((tag) => {
+      const t = String(tag || '').trim().toLowerCase();
+      return t && (t === nameClean || t.includes(nameClean) || nameClean.includes(t));
+    });
+    if (matchedTag) return matchedTag;
+  }
+
+  return null;
+};
+
+/**
+ * Return all campus rooms that currently have the given equipment item as a built-in/custom room tag.
+ */
+export const findRoomsWithEquipmentItem = (item, roomFacilities = null) => {
+  if (!item) return [];
+  const matches = [];
+  Object.entries(BUILDINGS).forEach(([buildingFull, rooms]) => {
+    const bShort = buildingFull.replace(/\s*\(.+\)/, '').trim();
+    rooms.forEach((room) => {
+      const details = resolveRoomDetailsFromMap(buildingFull, room, roomFacilities);
+      const builtInLabel = matchEquipmentItemToRoomDetails(item, details);
+      if (builtInLabel) {
+        matches.push({
+          building: buildingFull,
+          buildingShort: bShort,
+          room,
+          venueLabel: `${bShort} - ${room}`,
+          builtInLabel,
+        });
+      }
+    });
+  });
+  return matches;
+};
+
+/**
+ * Detect selected room-checked equipment items (Monitor, Projector, Extension Cord)
+ * that are already built into the chosen classroom.
  * Returns an array of { itemId, itemName, quantity, builtInLabel, room, buildingShort }.
  */
-export const findRoomEquipmentOverlaps = (locationOption, selectedItems = []) => {
+export const findRoomEquipmentOverlaps = (locationOption, selectedItems = [], roomFacilities = null) => {
   const venue = parseVenueRoom(locationOption);
-  if (!venue || !venue.details || !Array.isArray(selectedItems) || selectedItems.length === 0) {
+  const checkedItems = filterRoomOverlapCheckedItems(selectedItems);
+  if (!venue || checkedItems.length === 0) {
     return [];
   }
 
-  const { details, room, buildingShort } = venue;
+  const details = resolveRoomDetailsFromMap(venue.building, venue.room, roomFacilities) || venue.details;
+  if (!details) return [];
+
+  const { room, buildingShort } = venue;
   const overlaps = [];
 
-  selectedItems.forEach((item) => {
-    const key = `${item.id || ''} ${item.name || ''}`.toLowerCase();
-    let builtInLabel = null;
-
-    if (key.includes('projector') && details.hasProjector) {
-      builtInLabel = details.projector || 'Projector';
-    } else if (key.includes('extension') && details.powerExtension) {
-      builtInLabel = 'Power Extension Cable';
-    } else if (key.includes('monitor') && details.hasMonitor) {
-      builtInLabel = details.monitor || 'Monitor with HDMI';
-    } else if (key.includes('chromecast') && details.chromecast) {
-      builtInLabel = 'Chromecast';
-    }
-
+  checkedItems.forEach((item) => {
+    const builtInLabel = matchEquipmentItemToRoomDetails(item, details);
     if (builtInLabel) {
       overlaps.push({
         itemId: item.id || item.name,
@@ -323,9 +421,6 @@ const doTimesOverlap = (s1, e1, s2, e2) => {
   if (a1 === null || b1 === null || a2 === null || b2 === null) return true;
   return a1 < b2 && b1 > a2;
 };
-
-const normalizeBuildingShort = (b) =>
-  String(b || '').replace(/\s*\(.+\)/, '').trim().toLowerCase();
 
 /**
  * Compute free 08:00–18:00 time windows for a room on a date given its active bookings.
@@ -365,7 +460,8 @@ const computeFreeTimeSlots = (roomDayBookings = [], dayStart = '08:00', dayEnd =
 };
 
 /**
- * Find all campus rooms that ALREADY HAVE one or more of the user's selected equipment built in,
+ * Find all campus rooms that ALREADY HAVE one or more of the user's selected
+ * room-checked equipment (Monitor, Projector, Extension Cord) built in,
  * along with their real-time availability & free time slots on `date`.
  */
 export const findAvailableEquippedRooms = ({
@@ -375,8 +471,10 @@ export const findAvailableEquippedRooms = ({
   endTime = '',
   roomBookings = [],
   excludeVenueOption = '',
+  roomFacilities = null,
 } = {}) => {
-  if (!Array.isArray(selectedItems) || selectedItems.length === 0 || !date) {
+  const checkedItems = filterRoomOverlapCheckedItems(selectedItems);
+  if (checkedItems.length === 0 || !date) {
     return [];
   }
 
@@ -386,10 +484,10 @@ export const findAvailableEquippedRooms = ({
   // so suggestions target only requested equipment missing from the chosen location.
   const builtInAtSelectedIds = new Set(
     excludedVenue
-      ? findRoomEquipmentOverlaps(excludeVenueOption, selectedItems).map((o) => o.itemId)
+      ? findRoomEquipmentOverlaps(excludeVenueOption, checkedItems, roomFacilities).map((o) => o.itemId)
       : []
   );
-  const missingSelectedItems = selectedItems.filter(
+  const missingSelectedItems = checkedItems.filter(
     (it) => !builtInAtSelectedIds.has(it.id || it.name)
   );
   if (missingSelectedItems.length === 0) {
@@ -420,7 +518,7 @@ export const findAvailableEquippedRooms = ({
       }
 
       const venueLabel = `${bShort} - ${room}`;
-      const matchedItems = findRoomEquipmentOverlaps(venueLabel, missingSelectedItems);
+      const matchedItems = findRoomEquipmentOverlaps(venueLabel, missingSelectedItems, roomFacilities);
       if (matchedItems.length === 0) return;
 
       const roomDayBookings = activeDayRoomBookings.filter(
@@ -437,7 +535,7 @@ export const findAvailableEquippedRooms = ({
         ? !roomDayBookings.some((b) => doTimesOverlap(startTime, endTime, b.startTime, b.endTime))
         : true;
 
-      const details = getRoomDetails(buildingFull, room);
+      const details = resolveRoomDetailsFromMap(buildingFull, room, roomFacilities);
       suggestions.push({
         building: buildingFull,
         buildingShort: bShort,
@@ -468,8 +566,9 @@ export const findAvailableEquippedRooms = ({
 
 /**
  * Prevent overlapping equipment bookings by date, time, item stock, and venue
- * (matching room booking overlap prevention logic).
- * Returns an array of clear human-readable conflict messages.
+ * ONLY for room-checked equipment (Monitor, Projector, Extension Cord) and Generator.
+ * Portable items (Camera, Tripod, PA / Sound System, Portable Whiteboard, etc.)
+ * are booked freely without time/venue overlap interference (enforced by daily stock limit only).
  */
 export const findEquipmentTimeOverlaps = ({
   items = [],
@@ -481,7 +580,10 @@ export const findEquipmentTimeOverlaps = ({
   catalogItems = [],
   ignoreBookingId = null,
 } = {}) => {
-  if (!date || !startTime || !endTime || endTime <= startTime || !Array.isArray(items) || items.length === 0) {
+  const overlapCheckedItems = (items || []).filter(
+    (it) => isRoomOverlapCheckedEquipment(it) || isGeneratorItem(it)
+  );
+  if (!date || !startTime || !endTime || endTime <= startTime || overlapCheckedItems.length === 0) {
     return [];
   }
 
@@ -497,7 +599,7 @@ export const findEquipmentTimeOverlaps = ({
   const normLoc = String(location || '').trim().toLowerCase();
   const conflicts = [];
 
-  items.forEach((sel) => {
+  overlapCheckedItems.forEach((sel) => {
     const reqQty = Math.max(1, Number(sel.quantity || 1));
     const selId = String(sel.id || '').toLowerCase();
     const selName = String(sel.name || '').toLowerCase();
@@ -548,9 +650,10 @@ export const findEquipmentTimeOverlaps = ({
 };
 
 /**
- * Detect if the campus classroom/location chosen for an equipment booking is ALREADY booked
- * in `bookings` during an overlapping time window on that date.
- * Returns normalized conflict details so the UI can block the request and display who holds the session.
+ * Detect if the campus classroom/location chosen for a room-checked equipment booking
+ * (Monitor, Projector, Extension Cord) is ALREADY booked in `bookings` during an overlapping time window.
+ * When `items` is provided and contains ONLY portable items (no Monitor/Projector/Extension Cord),
+ * returns [] so users can freely assign portable gear to their own booked room.
  */
 export const findRoomBookingTimeConflicts = ({
   locationOption = '',
@@ -559,7 +662,11 @@ export const findRoomBookingTimeConflicts = ({
   startTime = '',
   endTime = '',
   roomBookings = [],
+  items = null,
 } = {}) => {
+  if (Array.isArray(items) && items.length > 0 && !hasRoomOverlapCheckedItems(items)) {
+    return [];
+  }
   const venue = parseVenueRoom(locationOption || location);
   if (!venue || !date || !startTime || !endTime || endTime <= startTime || !Array.isArray(roomBookings)) {
     return [];
@@ -645,15 +752,16 @@ export const isGeneratorOnlyItems = (items = []) =>
     return id === 'generator' || name === 'generator';
   });
 
-// Equipment catalog for Book Equipment tab
+// Equipment catalog for Book Equipment tab (synced with Book Room equipment tags)
 export const EQUIPMENT_ITEMS = [
   {
-    id: 'generator',
-    name: 'Generator',
-    category: 'Power',
-    description: 'Backup power generator for exams, events, and critical sessions',
-    maxQuantity: 1,
-    tags: ['Heavy Equipment', 'Backup Power'],
+    id: 'monitor',
+    name: 'Monitor',
+    category: 'AV Equipment',
+    description: 'External HDMI display monitor for classrooms, labs, and presentations',
+    maxQuantity: 4,
+    tags: ['HDMI Display', 'Room-Linked'],
+    roomOverlapChecked: true,
   },
   {
     id: 'projector',
@@ -662,6 +770,7 @@ export const EQUIPMENT_ITEMS = [
     description: 'Portable HD multimedia projector with HDMI & VGA support',
     maxQuantity: 4,
     tags: ['HDMI', 'Portable'],
+    roomOverlapChecked: true,
   },
   {
     id: 'extension-cord',
@@ -670,6 +779,7 @@ export const EQUIPMENT_ITEMS = [
     description: 'Heavy-duty multi-socket power extension cable',
     maxQuantity: 10,
     tags: ['Multi-Socket', 'Power'],
+    roomOverlapChecked: true,
   },
   {
     id: 'camera',
@@ -684,7 +794,7 @@ export const EQUIPMENT_ITEMS = [
     name: 'Tripod',
     category: 'Media',
     description: 'Adjustable height tripod stand for camera or phone mount',
-    maxQuantity: 3,
+    maxQuantity: 2,
     tags: ['Camera Mount', 'Adjustable'],
   },
   {
@@ -692,8 +802,24 @@ export const EQUIPMENT_ITEMS = [
     name: 'PA / Sound System',
     category: 'Audio',
     description: 'Portable speaker system with amplifier for auditoriums & events',
-    maxQuantity: 2,
+    maxQuantity: 1,
     tags: ['Audio', 'Bluetooth / Aux'],
+  },
+  {
+    id: 'portable-whiteboard',
+    name: 'Portable Whiteboard',
+    category: 'Classroom',
+    description: 'Freestanding mobile whiteboard with markers and duster',
+    maxQuantity: 1,
+    tags: ['Stand Included', 'Markers'],
+  },
+  {
+    id: 'chromecast',
+    name: 'Chromecast',
+    category: 'AV Equipment',
+    description: 'Wireless screen casting device for classroom displays and projectors',
+    maxQuantity: 2,
+    tags: ['Wireless Cast', 'HDMI'],
   },
   {
     id: 'wireless-mic',
@@ -712,12 +838,12 @@ export const EQUIPMENT_ITEMS = [
     tags: ['Adapters', 'Display'],
   },
   {
-    id: 'portable-whiteboard',
-    name: 'Portable Whiteboard',
-    category: 'Classroom',
-    description: 'Freestanding mobile whiteboard with markers and duster',
-    maxQuantity: 3,
-    tags: ['Stand Included', 'Markers'],
+    id: 'generator',
+    name: 'Generator',
+    category: 'Power',
+    description: 'Backup power generator for exams, events, and critical sessions',
+    maxQuantity: 1,
+    tags: ['Heavy Equipment', 'Backup Power'],
   },
 ];
 

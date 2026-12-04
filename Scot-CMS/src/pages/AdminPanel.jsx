@@ -413,6 +413,21 @@ const AdminPanel = () => {
     }));
   };
 
+  const handleToggleCatalogTagOnRoom = (tagName) => {
+    const clean = String(tagName || '').trim();
+    if (!clean) return;
+    setRoomTagForm((prev) => {
+      const list = prev.customTags || [];
+      const exists = list.some((t) => t.toLowerCase() === clean.toLowerCase());
+      return {
+        ...prev,
+        customTags: exists
+          ? list.filter((t) => t.toLowerCase() !== clean.toLowerCase())
+          : [...list, clean],
+      };
+    });
+  };
+
   const handleSaveRoomTags = async (e) => {
     e.preventDefault();
     const { building, room } = roomTagModal;
@@ -1732,11 +1747,11 @@ const AdminPanel = () => {
             <span className="font-semibold text-primary-300">{roomTagModal.building}</span> · Toggle built-in hardware, customize labels, or add/remove custom equipment tags.
           </p>
 
-          {/* Built-in Hardware Switches */}
+          {/* Built-in Hardware Switches (Synced with Book Equipment) */}
           <div className="grid sm:grid-cols-2 gap-3">
-            <div className="rounded-xl bg-surface-900/80 border border-white/10 p-3 space-y-2">
+            <div className="rounded-xl bg-amber-500/[0.06] border border-amber-400/25 p-3 space-y-2">
               <label className="flex items-center justify-between gap-2 text-xs font-semibold text-white cursor-pointer">
-                <span>Monitor / Display</span>
+                <span>Monitor <span className="text-[10px] font-normal text-amber-300">(Room-Checked)</span></span>
                 <input
                   type="checkbox"
                   checked={roomTagForm.hasMonitor}
@@ -1755,9 +1770,9 @@ const AdminPanel = () => {
               )}
             </div>
 
-            <div className="rounded-xl bg-surface-900/80 border border-white/10 p-3 space-y-2">
+            <div className="rounded-xl bg-amber-500/[0.06] border border-amber-400/25 p-3 space-y-2">
               <label className="flex items-center justify-between gap-2 text-xs font-semibold text-white cursor-pointer">
-                <span>Projector</span>
+                <span>Projector <span className="text-[10px] font-normal text-amber-300">(Room-Checked)</span></span>
                 <input
                   type="checkbox"
                   checked={roomTagForm.hasProjector}
@@ -1786,8 +1801,8 @@ const AdminPanel = () => {
               />
             </label>
 
-            <label className="rounded-xl bg-surface-900/80 border border-white/10 p-3 flex items-center justify-between gap-2 text-xs font-semibold text-white cursor-pointer">
-              <span>Power Extension Cable</span>
+            <label className="rounded-xl bg-amber-500/[0.06] border border-amber-400/25 p-3 flex items-center justify-between gap-2 text-xs font-semibold text-white cursor-pointer">
+              <span>Extension Cord <span className="text-[10px] font-normal text-amber-300">(Room-Checked)</span></span>
               <input
                 type="checkbox"
                 checked={roomTagForm.powerExtension}
@@ -1795,6 +1810,40 @@ const AdminPanel = () => {
                 className="accent-primary-500 w-4 h-4"
               />
             </label>
+          </div>
+
+          {/* Quick-Link Items from Book Equipment Catalog */}
+          <div className="rounded-xl bg-surface-900/80 border border-primary-400/25 p-3.5 space-y-2">
+            <p className="text-xs font-semibold text-primary-200">
+              Connect Items from Book Equipment Catalog
+            </p>
+            <p className="text-[11px] text-slate-400">
+              Click any item below to link it as a room tag — synced between Book Room and Book Equipment.
+            </p>
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {catalogItems
+                .filter((ci) => !['monitor', 'projector', 'extension-cord', 'chromecast', 'generator'].includes(String(ci.id || '').toLowerCase()))
+                .map((ci) => {
+                  const active = (roomTagForm.customTags || []).some(
+                    (t) => t.toLowerCase() === String(ci.name || '').toLowerCase()
+                  );
+                  return (
+                    <button
+                      key={ci.id}
+                      type="button"
+                      onClick={() => handleToggleCatalogTagOnRoom(ci.name)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all ${
+                        active
+                          ? 'bg-primary-500/25 text-primary-100 border-primary-400/60'
+                          : 'bg-white/[0.04] text-slate-300 border-white/10 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {active ? '✓ ' : '+ '}
+                      {ci.name}
+                    </button>
+                  );
+                })}
+            </div>
           </div>
 
           {/* Custom Equipment Tags (Add / Remove) */}

@@ -18,6 +18,8 @@ import {
   findEquipmentTimeOverlaps,
   findAvailableEquippedRooms,
   findRoomBookingTimeConflicts,
+  findRoomsWithEquipmentItem,
+  isRoomOverlapCheckedEquipment,
 } from '../utils/constants';
 import { format, addDays } from 'date-fns';
 import { downloadDailyBookingsPDF } from '../utils/pdfExport';
@@ -102,6 +104,22 @@ vi.mock('../services/bookingService', () => ({
         userEmail: 'jayanai@scot.lk',
         reason: 'Executive Briefing',
         seats: 10,
+        status: 'Approved',
+      },
+      {
+        id: 'b4',
+        userId: 'u1',
+        building: 'Building 1 (Main)',
+        room: 'Classroom 102',
+        date: eqTestDate,
+        startTime: '10:00',
+        endTime: '12:00',
+        department: 'Digital Infrastructure Department',
+        bookedFor: 'disitha@scot.lk',
+        userEmail: 'disitha@scot.lk',
+        supervisorEmail: 'duminda@scot.lk',
+        reason: 'Lecture Conduction',
+        seats: 24,
         status: 'Approved',
       },
     ]);
@@ -629,5 +647,119 @@ describe('End-to-End Requirement Verification', () => {
     const [wb, filename] = xlsxWriteFileMock.mock.calls[1];
     expect(wb.SheetNames).toEqual(['Equipment Bookings', 'Summary']);
     expect(filename).toMatch(/^SCOT_Equipment_Bookings_Report_.*\.xlsx$/);
+  });
+
+  it('distinguishes Room-Checked (Monitor, Projector, Extension Cord) vs Portable equipment (Camera/Tripod 2, Sound System 1, Portable Whiteboard 1) and lets users assign portable gear to their booked rooms without overlap interference', () => {
+    // 1. Verify catalog defaults & room-checked classification
+    const byId = Object.fromEntries(EQUIPMENT_ITEMS.map((it) => [it.id, it]));
+    expect(byId.monitor).toBeDefined();
+    expect(isRoomOverlapCheckedEquipment(byId.monitor)).toBe(true);
+    expect(isRoomOverlapCheckedEquipment(byId.projector)).toBe(true);
+    expect(isRoomOverlapCheckedEquipment(byId['extension-cord'])).toBe(true);
+
+    expect(byId.camera.maxQuantity).toBe(2);
+    expect(byId.tripod.maxQuantity).toBe(2);
+    expect(byId['pa-system'].maxQuantity).toBe(1);
+    expect(byId['portable-whiteboard'].maxQuantity).toBe(1);
+    expect(isRoomOverlapCheckedEquipment(byId.camera)).toBe(false);
+    expect(isRoomOverlapCheckedEquipment(byId.tripod)).toBe(false);
+    expect(isRoomOverlapCheckedEquipment(byId['pa-system'])).toBe(false);
+    expect(isRoomOverlapCheckedEquipment(byId['portable-whiteboard'])).toBe(false);
+
+    // 2. Verify room tags connect directly to Book Equipment items (including custom tags)
+    const monitorRooms = findRoomsWithEquipmentItem(byId.monitor);
+    expect(monitorRooms.length).toBeGreaterThan(0);
+    const customRooms = findRoomsWithEquipmentItem(
+      { id: 'smart-board', name: 'Smart Board' },
+      { 'Building 1 (Main)': { 'Board Room': { customTags: ['Smart Board'] } } }
+    );
+    expect(customRooms).toHaveLength(1);
+    expect(customRooms[0].room).toBe('Board Room');
+
+    // 3. Portable items MUST NOT trigger room booking conflict, time overlap, or available equipped rooms popups
+    const portableItem = [{ id: 'pa-system', name: 'PA / Sound System', quantity: 1 }];
+    expect(
+      findRoomBookingTimeConflicts({
+        locationOption: 'Building 1 - Classroom 102',
+        date: minEqDateTestStr,
+        startTime: '10:00',
+        endTime: '12:00',
+        roomBookings: [
+          {
+            id: 'b4',
+            building: 'Building 1 (Main)',
+            room: 'Classroom 102',
+            date: minEqDateTestStr,
+            startTime: '10:00',
+            endTime: '12:00',
+            status: 'Approved',
+          },
+        ],
+        items: portableItem,
+      })
+    ).toEqual([]);
+
+    expect(
+      findEquipmentTimeOverlaps({
+        items: portableItem,
+        date: minEqDateTestStr,
+        startTime: '10:00',
+        endTime: '12:00',
+        location: 'Building 1 - Classroom 102',
+        existingBookings: [
+          {
+            id: 'eq_pa_1',
+            date: minEqDateTestStr,
+            startTime: '10:00',
+            endTime: '12:00',
+            location: 'Building 1 - Classroom 102',
+            status: 'Approved',
+            items: portableItem,
+          },
+        ],
+        catalogItems: EQUIPMENT_ITEMS,
+      })
+    ).toEqual([]);
+
+    expect(
+      findAvailableEquippedRooms({
+        selectedItems: portableItem,
+        date: minEqDateTestStr,
+        startTime: '10:00',
+        endTime: '12:00',
+        roomBookings: [],
+      })
+    ).toEqual([]);
+
+    // 4. UI verification: color-coded tiers on Step 0 + User Booked Rooms allocation panel on Step 1
+    mockAuthState.isAdmin = false;
+    mockAuthState.role = 'user';
+    const { container } = render(
+      <MemoryRouter>
+        <BookEquipmentPage />
+      </MemoryRouter>
+    );
+
+    expect(container.querySelector('#equipment-color-legend')).toBeInTheDocument();
+    const roomCheckedCards = container.querySelectorAll('[data-equipment-tier="room-checked"]');
+    expect(roomCheckedCards.length).toBe(3); // Monitor, Projector, Extension Cord
+
+    // Pick booking date & portable item PA / Sound System -> Continue to Step 1
+    fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: minEqDateTestStr } });
+    const soundCards = screen.getAllByText('PA / Sound System');
+    fireEvent.click(soundCards[soundCards.length - 1]);
+    fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
+
+    // Step 1 shows User's Booked Rooms Allocation panel with Classroom 102 (10:00 - 12:00)
+    expect(screen.getByText(/Assign to Your Booked Room Allocation/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Building 1 - Classroom 102/i).length).toBeGreaterThan(0);
+
+    // Click "Assign to This Room" -> auto-fills venue, times, department WITHOUT any conflict popup
+    fireEvent.click(screen.getByRole('button', { name: /Assign to This Room/i }));
+    expect(screen.getByLabelText(/Venue \/ Location/i)).toHaveValue('Building 1 - Classroom 102');
+    expect(screen.getByLabelText(/Start Time/i)).toHaveValue('10:00');
+    expect(screen.getByLabelText(/End Time/i)).toHaveValue('12:00');
+    expect(screen.queryByText(/Location Already Booked During This Time/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Rooms With This Equipment Are Available!/i)).not.toBeInTheDocument();
   });
 });
