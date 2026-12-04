@@ -2167,8 +2167,10 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
             : Promise.resolve({ docs: [] }),
         ]);
 
-        // 0. Hard-block ONLY for Monitor / Projector / Extension Cord if requested classroom already has an overlapping room booking
+        // 0. Hard-block ONLY for Monitor / Projector / Extension Cord if requested classroom is booked by ANOTHER user during an overlapping time
         const normLoc = String(booking.location || '').trim().toLowerCase();
+        const reqUserEmail = String(booking.userEmail || '').trim().toLowerCase();
+        const reqUserId = String(booking.userId || '').trim();
         if (hasRoomCheckedItems && normLoc && dayRoomBookingsSnap?.docs?.length > 0) {
           for (const roomDoc of dayRoomBookingsSnap.docs) {
             const rb = roomDoc.data() || {};
@@ -2176,6 +2178,14 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
             if (!rb.startTime || !rb.endTime || !timesOverlap(booking.startTime, booking.endTime, rb.startTime, rb.endTime)) {
               continue;
             }
+            const isOwnRoomBooking =
+              (reqUserId && rb.userId && rb.userId === reqUserId) ||
+              (reqUserEmail && String(rb.userEmail || '').trim().toLowerCase() === reqUserEmail) ||
+              (reqUserEmail &&
+                Array.isArray(rb.bookForEmails) &&
+                rb.bookForEmails.some((e) => String(e).trim().toLowerCase() === reqUserEmail));
+            if (isOwnRoomBooking) continue;
+
             const rbBuildingShort = normalizeBuilding(rb.building || '').toLowerCase();
             const rbRoom = String(rb.room || '').trim().toLowerCase();
             const candidateFull = `${rbBuildingShort} - ${rbRoom}`;

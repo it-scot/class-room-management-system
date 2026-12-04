@@ -12,14 +12,15 @@ import Step4Confirm  from './Step4Confirm';
 
 import { createBooking, getRoomBookingsForDate, deleteBooking } from '../../services/bookingService';
 import { validateBooking }        from '../../utils/validators';
-import { getRoomDetails }         from '../../utils/constants';
 import { useAuth }                from '../../store/AuthContext';
+import { useRoomFacilities }      from '../../hooks/useRoomFacilities';
 import { sendNewBookingEmail }    from '../../services/emailService';
 
 const STEPS = ['Building', 'Room', 'Details', 'Review'];
 
 const BookingWizard = () => {
   const { user } = useAuth();
+  const { facilities: roomFacilities, getDetails: getLiveRoomDetails } = useRoomFacilities();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -84,6 +85,7 @@ const BookingWizard = () => {
         existingBookings: [],
         rooms,
         room: rooms[0],
+        roomFacilities,
       });
 
       // ── 2. Overlap check per room in parallel ─────────────────────────────
@@ -101,6 +103,7 @@ const BookingWizard = () => {
             existingBookings: existing,
             rooms: [room],
             room,
+            roomFacilities,
           });
           if (errs.overlap) overlapErrors.push(`${room}: ${errs.overlap}`);
         })
@@ -137,7 +140,7 @@ const BookingWizard = () => {
       };
 
       const perRoomPayloads = rooms.map(room => {
-        const details = getRoomDetails(formData.building, room);
+        const details = getLiveRoomDetails(formData.building, room);
         const seatCount = details.expandable ? Number(formData.seats) : details.maxCapacity;
         return {
           ...commonPayload,

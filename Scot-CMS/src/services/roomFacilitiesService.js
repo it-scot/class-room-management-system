@@ -125,18 +125,25 @@ export const getLiveRoomDetails = (facilitiesMap, building, room) => {
 };
 
 export const subscribeToRoomFacilities = (callback, onError) => {
-  return onSnapshot(
-    collection(db, ROOM_FACILITIES_COL),
-    (snap) => {
-      const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      callback(mergeRoomFacilities(docs));
-    },
-    (err) => {
-      console.warn('[subscribeToRoomFacilities] Falling back to defaults:', err?.message || err);
-      callback(mergeRoomFacilities([]));
-      if (onError) onError(err);
-    }
-  );
+  try {
+    return onSnapshot(
+      collection(db, ROOM_FACILITIES_COL),
+      (snap) => {
+        const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        callback(mergeRoomFacilities(docs));
+      },
+      (err) => {
+        console.warn('[subscribeToRoomFacilities] Falling back to defaults:', err?.message || err);
+        callback(mergeRoomFacilities([]));
+        if (onError) onError(err);
+      }
+    );
+  } catch (err) {
+    console.warn('[subscribeToRoomFacilities] Init fallback to defaults:', err?.message || err);
+    callback(mergeRoomFacilities([]));
+    if (onError) onError(err);
+    return () => {};
+  }
 };
 
 const postRoomFacilityApi = async (endpoint, body) => {

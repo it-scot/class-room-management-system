@@ -270,7 +270,7 @@ const BookEquipmentPage = () => {
     [formData.locationOption, formData.items, roomFacilities]
   );
 
-  // Scenario 1: ONLY check room booking time conflicts for Monitor, Projector, Extension Cord
+  // Scenario 1: ONLY check room booking time conflicts for Monitor, Projector, Extension Cord (excludes user's own booked room)
   const roomTimeConflicts = useMemo(
     () =>
       findRoomBookingTimeConflicts({
@@ -281,8 +281,10 @@ const BookEquipmentPage = () => {
         endTime: formData.endTime,
         roomBookings: allRoomBookings,
         items: formData.items,
+        currentUserId: user?.uid,
+        currentUserEmail: user?.email,
       }),
-    [formData.locationOption, formData.location, formData.date, formData.startTime, formData.endTime, allRoomBookings, formData.items]
+    [formData.locationOption, formData.location, formData.date, formData.startTime, formData.endTime, allRoomBookings, formData.items, user]
   );
 
   // Strict time-slot overlap check ONLY for Monitor, Projector, Extension Cord (and Generator)
@@ -372,7 +374,7 @@ const BookEquipmentPage = () => {
       return;
     }
 
-    // Priority 1: Room time overlap hard-block (Monitor, Projector, Extension Cord only)
+    // Priority 1: Room time overlap hard-block (Monitor, Projector, Extension Cord only — excludes user's own booked room)
     const roomConflicts = findRoomBookingTimeConflicts({
       locationOption: next.locationOption,
       location: next.location,
@@ -381,6 +383,8 @@ const BookEquipmentPage = () => {
       endTime: next.endTime,
       roomBookings: allRoomBookings,
       items: next.items,
+      currentUserId: user?.uid,
+      currentUserEmail: user?.email,
     });
     if (roomConflicts.length > 0) {
       setRoomTimeConflictModalOpen(true);
@@ -725,7 +729,10 @@ const BookEquipmentPage = () => {
     }
 
     const { totalQty, isFullyBooked } = getAvailabilityForDate(catalogItem, formData.date);
-    if (isFullyBooked) {
+    const isRoomChecked = isRoomOverlapCheckedEquipment(catalogItem);
+    // Portable items & Generator are capped strictly by whole-day stock;
+    // Monitor/Projector/Extension Cord allow non-overlapping time slots checked on Step 1.
+    if (isFullyBooked && !isRoomChecked) {
       toast.error(
         `This item cannot be booked on ${formatDate(formData.date)} because we only have ${totalQty} unit${totalQty === 1 ? '' : 's'} and all are already in use. Please try a different date.`
       );
@@ -796,7 +803,7 @@ const BookEquipmentPage = () => {
     const adjustedItems = [];
     formData.items.forEach((selected) => {
       const catalogMatch = catalogItems.find((c) => c.id === selected.id || c.name === selected.name);
-      if (!catalogMatch) {
+      if (!catalogMatch || isRoomOverlapCheckedEquipment(catalogMatch)) {
         adjustedItems.push(selected);
         return;
       }
@@ -954,7 +961,7 @@ const BookEquipmentPage = () => {
   };
 
   const handleSubmit = async () => {
-    // 0. Re-verify live room time conflict before saving (Monitor, Projector, Extension Cord only)
+    // 0. Re-verify live room time conflict before saving (Monitor, Projector, Extension Cord only — excludes user's own booked room)
     const liveRoomConflicts = findRoomBookingTimeConflicts({
       locationOption: formData.locationOption,
       location: formData.location,
@@ -963,6 +970,8 @@ const BookEquipmentPage = () => {
       endTime: formData.endTime,
       roomBookings: allRoomBookings,
       items: formData.items,
+      currentUserId: user?.uid,
+      currentUserEmail: user?.email,
     });
     if (liveRoomConflicts.length > 0) {
       setStep(1);
@@ -1007,8 +1016,10 @@ const BookEquipmentPage = () => {
       return;
     }
 
-    // 2. Re-verify real-time same-day stock availability before saving
+    // 2. Re-verify real-time same-day stock availability for Portable & Generator items
+    // (Monitor, Projector, Extension Cord are strictly enforced by overlapping time slots above)
     for (const sel of formData.items) {
+      if (isRoomOverlapCheckedEquipment(sel)) continue;
       const catalogMatch = catalogItems.find((c) => c.id === sel.id || c.name === sel.name);
       if (catalogMatch) {
         const { totalQty, remainingQty } = getAvailabilityForDate(catalogMatch, formData.date);
@@ -1457,6 +1468,8 @@ const BookEquipmentPage = () => {
                     const linkedRooms = roomsByCatalogItemId[item.id] || [];
                     const { Icon, wellClass, dotClass } = getEquipmentVisual(item.id || item.name);
                     const { totalQty, remainingQty, isFullyBooked } = getAvailabilityForDate(item, formData.date);
+                    const isCardDisabled = isFullyBooked && !isRoomChecked;
+                    const maxSelectableQty = isRoomChecked ? totalQty : remainingQty;
 
                     const unavailableMsg = `This item cannot be booked on ${formatDate(formData.date)} because we already have only ${totalQty} unit${totalQty === 1 ? '' : 's'} and all ${totalQty} are in use on the same day. Please try again on a different date.`;
 
@@ -1466,17 +1479,17 @@ const BookEquipmentPage = () => {
                         data-equipment-tier={isRoomChecked ? 'room-checked' : 'portable'}
                         onClick={() => toggleItem(item)}
                         role="button"
-                        tabIndex={isFullyBooked ? -1 : 0}
-                        aria-disabled={isFullyBooked}
-                        title={isFullyBooked ? unavailableMsg : `${item.name} — ${remainingQty} of ${totalQty} available`}
+                        tabIndex={isCardDisabled ? -1 : 0}
+                        aria-disabled={isCardDisabled}
+                        title={isCardDisabled ? unavailableMsg : `${item.name} — ${isRoomChecked ? `${totalQty} total (checked by time slot)` : `${remainingQty} of ${totalQty} available`}`}
                         onKeyDown={e => {
-                          if (!isFullyBooked && (e.key === 'Enter' || e.key === ' ')) {
+                          if (!isCardDisabled && (e.key === 'Enter' || e.key === ' ')) {
                             e.preventDefault();
                             toggleItem(item);
                           }
                         }}
                         className={`group relative p-4 rounded-2xl border text-left transition-all duration-200 flex flex-col gap-3 ${
-                          isFullyBooked
+                          isCardDisabled
                             ? 'border-red-500/25 bg-[#0b1020]/70 opacity-65 cursor-not-allowed'
                             : isRoomChecked
                             ? isSelected
@@ -1488,7 +1501,7 @@ const BookEquipmentPage = () => {
                         }`}
                       >
                         {/* Custom Hover Tooltip when all units are booked on the selected date */}
-                        {isFullyBooked && (
+                        {isCardDisabled && (
                           <div
                             role="tooltip"
                             className="pointer-events-none opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full z-30 w-64 rounded-xl bg-[#0b1120] border border-red-400/40 p-3 shadow-2xl text-[11px] leading-relaxed text-red-100"
@@ -1504,17 +1517,17 @@ const BookEquipmentPage = () => {
                           <div className="flex items-start gap-3 min-w-0">
                             <div
                               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-200 ${
-                                isFullyBooked
+                                isCardDisabled
                                   ? 'bg-white/5 text-slate-500 ring-1 ring-white/10'
                                   : isRoomChecked
                                   ? 'group-hover:scale-105 bg-amber-400/[0.18] text-amber-300 ring-1 ring-amber-400/40'
                                   : `group-hover:scale-105 ${wellClass}`
                               }`}
                             >
-                              <Icon active={!isFullyBooked} className="w-5 h-5" />
+                              <Icon active={!isCardDisabled} className="w-5 h-5" />
                             </div>
                             <div className="min-w-0">
-                              <p className={`text-sm font-bold truncate ${isFullyBooked ? 'text-slate-400' : isRoomChecked ? 'text-amber-50' : isSelected ? 'text-white' : 'text-slate-100'}`}>
+                              <p className={`text-sm font-bold truncate ${isCardDisabled ? 'text-slate-400' : isRoomChecked ? 'text-amber-50' : isSelected ? 'text-white' : 'text-slate-100'}`}>
                                 {item.name}
                               </p>
                               <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -1524,13 +1537,17 @@ const BookEquipmentPage = () => {
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                                    <span className={`w-1.5 h-1.5 rounded-full ${isFullyBooked ? 'bg-slate-500' : dotClass}`} />
+                                    <span className={`w-1.5 h-1.5 rounded-full ${isCardDisabled ? 'bg-slate-500' : dotClass}`} />
                                     <span>{item.category}</span>
                                   </span>
                                 )}
-                                {isFullyBooked ? (
+                                {isCardDisabled ? (
                                   <span className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 border border-red-400/30 px-2 py-0.5 text-[10px] font-bold text-red-300">
                                     0/{totalQty} left · Fully Booked
+                                  </span>
+                                ) : isRoomChecked && isFullyBooked ? (
+                                  <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 border border-amber-400/35 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                                    Slots busy · Check time
                                   </span>
                                 ) : remainingQty < totalQty ? (
                                   <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 border border-amber-400/30 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
@@ -1546,7 +1563,7 @@ const BookEquipmentPage = () => {
                           </div>
 
                           <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 transition-all ${
-                            isFullyBooked
+                            isCardDisabled
                               ? 'border-red-500/30 bg-red-500/10'
                               : isSelected
                               ? isRoomChecked
@@ -1556,7 +1573,7 @@ const BookEquipmentPage = () => {
                               ? 'border-amber-400/45 group-hover:border-amber-300'
                               : 'border-white/20 group-hover:border-white/35'
                           }`}>
-                            {isFullyBooked ? (
+                            {isCardDisabled ? (
                               <span className="text-red-400 text-[10px] font-bold leading-none">×</span>
                             ) : isSelected ? (
                               <span className="text-white text-xs font-bold leading-none">✓</span>
@@ -1584,20 +1601,20 @@ const BookEquipmentPage = () => {
                                 key={tag}
                                 className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0a1020]/90 px-2 py-1 text-[10px] font-medium text-slate-300 tracking-tight"
                               >
-                                <span className={`w-1 h-1 rounded-full ${isFullyBooked ? 'bg-slate-600' : isRoomChecked ? 'bg-amber-400' : dotClass}`} />
+                                <span className={`w-1 h-1 rounded-full ${isCardDisabled ? 'bg-slate-600' : isRoomChecked ? 'bg-amber-400' : dotClass}`} />
                                 {tag}
                               </span>
                             ))}
                           </div>
 
-                          {!isFullyBooked && isSelected && remainingQty > 1 && (
+                          {!isCardDisabled && isSelected && maxSelectableQty > 1 && (
                             <div
                               className="flex items-center gap-1 bg-[#0a1020] border border-primary-500/40 rounded-xl px-1.5 py-0.5 shrink-0"
                               onClick={e => e.stopPropagation()}
                             >
                               <button
                                 type="button"
-                                onClick={() => changeItemQty(item.id, -1, remainingQty)}
+                                onClick={() => changeItemQty(item.id, -1, maxSelectableQty)}
                                 className="w-6 h-6 rounded-lg text-slate-300 hover:bg-white/10 font-bold text-sm"
                               >
                                 -
@@ -1607,8 +1624,8 @@ const BookEquipmentPage = () => {
                               </span>
                               <button
                                 type="button"
-                                disabled={selectedItem.quantity >= remainingQty}
-                                onClick={() => changeItemQty(item.id, 1, remainingQty)}
+                                disabled={selectedItem.quantity >= maxSelectableQty}
+                                onClick={() => changeItemQty(item.id, 1, maxSelectableQty)}
                                 className="w-6 h-6 rounded-lg text-slate-300 hover:bg-white/10 disabled:opacity-35 font-bold text-sm"
                               >
                                 +

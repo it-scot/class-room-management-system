@@ -663,6 +663,8 @@ export const findRoomBookingTimeConflicts = ({
   endTime = '',
   roomBookings = [],
   items = null,
+  currentUserId = '',
+  currentUserEmail = '',
 } = {}) => {
   if (Array.isArray(items) && items.length > 0 && !hasRoomOverlapCheckedItems(items)) {
     return [];
@@ -674,6 +676,8 @@ export const findRoomBookingTimeConflicts = ({
 
   const targetRoom = venue.room.toLowerCase();
   const targetBldg = venue.buildingShort.toLowerCase();
+  const myUid = String(currentUserId || '').trim();
+  const myEmail = String(currentUserEmail || '').trim().toLowerCase();
 
   return roomBookings
     .filter((b) => {
@@ -684,7 +688,19 @@ export const findRoomBookingTimeConflicts = ({
       if (!b.startTime || !b.endTime) return false;
       if (String(b.room || '').trim().toLowerCase() !== targetRoom) return false;
       if (b.building && normalizeBuildingShort(b.building) !== targetBldg) return false;
-      return doTimesOverlap(startTime, endTime, b.startTime, b.endTime);
+      if (!doTimesOverlap(startTime, endTime, b.startTime, b.endTime)) return false;
+
+      // Do NOT block a user from requesting equipment for their OWN booked classroom
+      // (their request still goes through equipped-room suggestions / duplicate-equipment checks).
+      const isOwnBooking =
+        (myUid && b.userId && b.userId === myUid) ||
+        (myEmail && String(b.userEmail || '').trim().toLowerCase() === myEmail) ||
+        (myEmail &&
+          Array.isArray(b.bookForEmails) &&
+          b.bookForEmails.some((e) => String(e).trim().toLowerCase() === myEmail));
+      if (isOwnBooking) return false;
+
+      return true;
     })
     .map((b) => ({
       id: b.id,

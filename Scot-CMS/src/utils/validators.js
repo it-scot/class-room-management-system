@@ -45,6 +45,7 @@ export const validateBooking = ({
   building,
   room,
   rooms,
+  roomFacilities = null,
 }) => {
   const errors = {};
   const selectedRooms = rooms?.length ? rooms : (room ? [room] : []);
@@ -69,9 +70,11 @@ export const validateBooking = ({
     errors.endTime = 'End time must be after start time.';
   }
 
-  // Seats check: ONLY validate for Expandable rooms
+  // Seats check: ONLY validate for Expandable rooms (respects live admin roomFacilities when passed)
+  const resolveRoomMeta = (r) =>
+    (roomFacilities && building && roomFacilities[building]?.[r]) || getRoomDetails(building, r);
   const expandableRooms = selectedRooms
-    .map(r => ({ name: r, details: getRoomDetails(building, r) }))
+    .map(r => ({ name: r, details: resolveRoomMeta(r) }))
     .filter(item => item.details?.expandable);
 
   if (expandableRooms.length > 0) {

@@ -581,6 +581,54 @@ describe('End-to-End Requirement Verification', () => {
     expect(roomConflicts).toHaveLength(1);
     expect(roomConflicts[0].bookedFor).toBe('kasun@scot.lk');
 
+    // Own room booking MUST NOT hard-block the owner from requesting equipment for their own room,
+    // while another user IS still hard-blocked!
+    expect(
+      findRoomBookingTimeConflicts({
+        locationOption: 'Building 1 - Classroom 101',
+        date: '2026-12-15',
+        startTime: '09:30',
+        endTime: '10:30',
+        currentUserEmail: 'kasun@scot.lk',
+        roomBookings: [
+          {
+            id: 'rm_own_1',
+            building: 'Building 1 (Main)',
+            room: 'Classroom 101',
+            date: '2026-12-15',
+            startTime: '09:00',
+            endTime: '11:00',
+            userEmail: 'kasun@scot.lk',
+            bookedFor: 'kasun@scot.lk',
+            status: 'Approved',
+          },
+        ],
+      })
+    ).toEqual([]);
+
+    // Non-overlapping afternoon Projector booking succeeds even if all 4 projectors are used in the morning
+    expect(
+      findEquipmentTimeOverlaps({
+        items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
+        date: '2026-12-15',
+        startTime: '14:00',
+        endTime: '16:00',
+        location: 'Building 2 - Library',
+        existingBookings: [
+          {
+            id: 'eq_morning_full',
+            date: '2026-12-15',
+            startTime: '08:00',
+            endTime: '10:00',
+            location: 'Building 2 - Library',
+            status: 'Approved',
+            items: [{ id: 'projector', name: 'Projector', quantity: 4 }],
+          },
+        ],
+        catalogItems: [{ id: 'projector', name: 'Projector', maxQuantity: 4 }],
+      })
+    ).toEqual([]);
+
     // Equipment time-slot overlap check (same venue + overlapping time)
     const eqConflicts = findEquipmentTimeOverlaps({
       items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
