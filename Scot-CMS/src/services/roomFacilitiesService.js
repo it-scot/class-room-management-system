@@ -15,6 +15,29 @@ import { BUILDINGS, ROOM_DETAILS, getRoomDetails } from '../utils/constants';
 
 const ROOM_FACILITIES_COL = 'room_facilities';
 
+// Shared in-memory cache + listener bus so Admin edits sync immediately across all screens
+// even when client-side Firestore rules block direct onSnapshot reads (via backend API fallback).
+const _roomFacilityDocs = new Map();
+const _roomFacilityListeners = new Set();
+let _hasLoadedRoomFacilities = false;
+
+const getMergedFromCache = () =>
+  mergeRoomFacilities(Array.from(_roomFacilityDocs.values()));
+
+const emitRoomFacilities = () => {
+  const merged = getMergedFromCache();
+  _roomFacilityListeners.forEach((cb) => {
+    try {
+      cb(merged);
+    } catch {
+      // ignore individual subscriber errors
+    }
+  });
+  return merged;
+};
+
+export const getCachedRoomFacilities = () => getMergedFromCache();
+
 export const buildRoomFacilityId = (building, room) => {
   const bSlug = String(building || '')
     .toLowerCase()
@@ -124,26 +147,68 @@ export const getLiveRoomDetails = (facilitiesMap, building, room) => {
   return { ...getRoomDetails(building, room), customTags: [] };
 };
 
+export const fetchRoomFacilitiesFromApi = async () => {
+  if (typeof fetch !== 'function') return null;
+  const res = await fetch('/api/room-facilities', {
+    method: 'GET',
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok || !Array.isArray(data.docs)) {
+    throw new Error(data.error || `Failed to load room facilities (${res.status})`);
+  }
+  _roomFacilityDocs.clear();
+  data.docs.forEach((d) => {
+    if (d && d.id) _roomFacilityDocs.set(d.id, d);
+  });
+  _hasLoadedRoomFacilities = true;
+  return emitRoomFacilities();
+};
+
 export const subscribeToRoomFacilities = (callback, onError) => {
+  _roomFacilityListeners.add(callback);
+  if (_hasLoadedRoomFacilities) {
+    callback(getMergedFromCache());
+  }
+
+  const handleFallbackFetch = (err) => {
+    console.warn('[subscribeToRoomFacilities] Direct Firestore read unavailable, loading via backend API:', err?.message || err);
+    fetchRoomFacilitiesFromApi()
+      .then((merged) => {
+        if (!merged) callback(getMergedFromCache());
+      })
+      .catch(() => {
+        callback(getMergedFromCache());
+        if (onError) onError(err);
+      });
+  };
+
+  let unsubFirestore = () => {};
   try {
-    return onSnapshot(
+    unsubFirestore = onSnapshot(
       collection(db, ROOM_FACILITIES_COL),
       (snap) => {
-        const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        callback(mergeRoomFacilities(docs));
+        _roomFacilityDocs.clear();
+        snap.docs.forEach((d) => {
+          _roomFacilityDocs.set(d.id, { id: d.id, ...d.data() });
+        });
+        _hasLoadedRoomFacilities = true;
+        emitRoomFacilities();
       },
-      (err) => {
-        console.warn('[subscribeToRoomFacilities] Falling back to defaults:', err?.message || err);
-        callback(mergeRoomFacilities([]));
-        if (onError) onError(err);
-      }
+      handleFallbackFetch
     );
   } catch (err) {
-    console.warn('[subscribeToRoomFacilities] Init fallback to defaults:', err?.message || err);
-    callback(mergeRoomFacilities([]));
-    if (onError) onError(err);
-    return () => {};
+    handleFallbackFetch(err);
   }
+
+  return () => {
+    _roomFacilityListeners.delete(callback);
+    try {
+      unsubFirestore();
+    } catch {
+      // ignore cleanup errors
+    }
+  };
 };
 
 const postRoomFacilityApi = async (endpoint, body) => {
@@ -200,6 +265,9 @@ export const saveRoomFacilityConfig = async (
 
   try {
     await setDoc(doc(db, ROOM_FACILITIES_COL, id), payload, { merge: true });
+    _roomFacilityDocs.set(id, { ...payload, updatedAt: new Date().toISOString() });
+    _hasLoadedRoomFacilities = true;
+    emitRoomFacilities();
     return payload;
   } catch (fsErr) {
     console.warn('[saveRoomFacilityConfig] Direct Firestore write failed, trying backend API:', fsErr?.message || fsErr);
@@ -209,7 +277,11 @@ export const saveRoomFacilityConfig = async (
       config: { ...payload, updatedAt: undefined },
       adminEmail,
     });
-    return data.roomConfig || payload;
+    const saved = data.roomConfig || { ...payload, updatedAt: new Date().toISOString() };
+    _roomFacilityDocs.set(id, saved);
+    _hasLoadedRoomFacilities = true;
+    emitRoomFacilities();
+    return saved;
   }
 };
 
@@ -220,6 +292,9 @@ export const resetRoomFacilityConfig = async (building, room, adminEmail = 'admi
   const id = buildRoomFacilityId(building, room);
   try {
     await deleteDoc(doc(db, ROOM_FACILITIES_COL, id));
+    _roomFacilityDocs.delete(id);
+    _hasLoadedRoomFacilities = true;
+    emitRoomFacilities();
   } catch (fsErr) {
     console.warn('[resetRoomFacilityConfig] Direct Firestore delete failed, trying backend API:', fsErr?.message || fsErr);
     await postRoomFacilityApi('/api/room-facilities/reset', {
@@ -227,5 +302,8 @@ export const resetRoomFacilityConfig = async (building, room, adminEmail = 'admi
       room,
       adminEmail,
     });
+    _roomFacilityDocs.delete(id);
+    _hasLoadedRoomFacilities = true;
+    emitRoomFacilities();
   }
 };

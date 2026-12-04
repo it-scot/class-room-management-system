@@ -2,11 +2,13 @@
 // Real-time subscription hook for the admin-managed equipment catalog.
 
 import { useEffect, useState } from 'react';
-import { EQUIPMENT_ITEMS } from '../utils/constants';
-import { subscribeToEquipmentCatalog } from '../services/equipmentCatalogService';
+import {
+  getCachedEquipmentCatalog,
+  subscribeToEquipmentCatalog,
+} from '../services/equipmentCatalogService';
 
 export const useEquipmentCatalog = () => {
-  const [items, setItems] = useState(EQUIPMENT_ITEMS);
+  const [items, setItems] = useState(() => getCachedEquipmentCatalog());
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -16,7 +18,7 @@ export const useEquipmentCatalog = () => {
         setLoading(false);
       },
       () => {
-        setItems(EQUIPMENT_ITEMS);
+        setItems(getCachedEquipmentCatalog());
         setLoading(false);
       }
     );

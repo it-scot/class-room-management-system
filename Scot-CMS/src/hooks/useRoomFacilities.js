@@ -3,15 +3,13 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import {
-  mergeRoomFacilities,
+  getCachedRoomFacilities,
   subscribeToRoomFacilities,
   getLiveRoomDetails,
 } from '../services/roomFacilitiesService';
 
-const DEFAULT_FACILITIES = mergeRoomFacilities([]);
-
 export const useRoomFacilities = () => {
-  const [facilities, setFacilities] = useState(DEFAULT_FACILITIES);
+  const [facilities, setFacilities] = useState(() => getCachedRoomFacilities());
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -21,7 +19,7 @@ export const useRoomFacilities = () => {
         setLoading(false);
       },
       () => {
-        setFacilities(DEFAULT_FACILITIES);
+        setFacilities(getCachedRoomFacilities());
         setLoading(false);
       }
     );

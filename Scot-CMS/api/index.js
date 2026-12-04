@@ -2533,6 +2533,22 @@ const isAuthorizedAdminEmail = async (emailRaw) => {
   return false;
 };
 
+app.get('/api/equipment-catalog', async (_, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    if (!hasFirebaseAdmin()) {
+      return res.json({ ok: true, docs: [], source: 'defaults' });
+    }
+    const db = getFirestore();
+    const snap = await db.collection('equipment_catalog').get();
+    const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    res.json({ ok: true, docs, source: 'firestore' });
+  } catch (error) {
+    console.error('[EQUIPMENT CATALOG LIST] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to load equipment catalog.' });
+  }
+});
+
 app.post('/api/equipment-catalog/save', async (req, res) => {
   try {
     const { item, adminEmail } = req.body || {};
@@ -2578,9 +2594,14 @@ app.post('/api/equipment-catalog/save', async (req, res) => {
     if (hasFirebaseAdmin()) {
       const db = getFirestore();
       await db.collection('equipment_catalog').doc(id).set(payload, { merge: true });
+    } else if (process.env.NODE_ENV !== 'test') {
+      return res.status(503).json({
+        ok: false,
+        error: 'Database service unavailable: FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the server.',
+      });
     }
 
-    res.json({ ok: true, item: payload });
+    res.json({ ok: true, persisted: true, item: payload });
   } catch (error) {
     console.error('[EQUIPMENT CATALOG SAVE] Error:', error);
     res.status(500).json({ ok: false, error: 'Failed to save equipment catalog item.' });
@@ -2611,9 +2632,14 @@ app.post('/api/equipment-catalog/delete', async (req, res) => {
     if (hasFirebaseAdmin()) {
       const db = getFirestore();
       await db.collection('equipment_catalog').doc(String(itemId)).set(payload, { merge: true });
+    } else if (process.env.NODE_ENV !== 'test') {
+      return res.status(503).json({
+        ok: false,
+        error: 'Database service unavailable: FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the server.',
+      });
     }
 
-    res.json({ ok: true, id: String(itemId), deleted: true });
+    res.json({ ok: true, persisted: true, id: String(itemId), deleted: true });
   } catch (error) {
     console.error('[EQUIPMENT CATALOG DELETE] Error:', error);
     res.status(500).json({ ok: false, error: 'Failed to remove equipment catalog item.' });
@@ -2626,6 +2652,22 @@ const buildRoomFacilityDocId = (building, room) => {
   const rSlug = String(room || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return `${bSlug}__${rSlug}`;
 };
+
+app.get('/api/room-facilities', async (_, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    if (!hasFirebaseAdmin()) {
+      return res.json({ ok: true, docs: [], source: 'defaults' });
+    }
+    const db = getFirestore();
+    const snap = await db.collection('room_facilities').get();
+    const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    res.json({ ok: true, docs, source: 'firestore' });
+  } catch (error) {
+    console.error('[ROOM FACILITIES LIST] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to load room facilities.' });
+  }
+});
 
 app.post('/api/room-facilities/save', async (req, res) => {
   try {
@@ -2674,9 +2716,14 @@ app.post('/api/room-facilities/save', async (req, res) => {
     if (hasFirebaseAdmin()) {
       const db = getFirestore();
       await db.collection('room_facilities').doc(id).set(roomConfig, { merge: true });
+    } else if (process.env.NODE_ENV !== 'test') {
+      return res.status(503).json({
+        ok: false,
+        error: 'Database service unavailable: FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the server.',
+      });
     }
 
-    res.json({ ok: true, roomConfig });
+    res.json({ ok: true, persisted: true, roomConfig });
   } catch (error) {
     console.error('[ROOM FACILITIES SAVE] Error:', error);
     res.status(500).json({ ok: false, error: 'Failed to save room facilities.' });
@@ -2701,9 +2748,14 @@ app.post('/api/room-facilities/reset', async (req, res) => {
     if (hasFirebaseAdmin()) {
       const db = getFirestore();
       await db.collection('room_facilities').doc(id).delete();
+    } else if (process.env.NODE_ENV !== 'test') {
+      return res.status(503).json({
+        ok: false,
+        error: 'Database service unavailable: FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the server.',
+      });
     }
 
-    res.json({ ok: true, id, reset: true });
+    res.json({ ok: true, persisted: true, id, reset: true });
   } catch (error) {
     console.error('[ROOM FACILITIES RESET] Error:', error);
     res.status(500).json({ ok: false, error: 'Failed to reset room facilities.' });

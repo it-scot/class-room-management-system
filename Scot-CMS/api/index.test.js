@@ -642,6 +642,16 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
         .send({ building: 'Building 1 (Main)', room: 'Board Room', adminEmail: 'disitha@scot.lk' });
       expect(resetRes.status).toBe(200);
       expect(resetRes.body.reset).toBe(true);
+
+      const listFacilities = await request(app).get('/api/room-facilities');
+      expect(listFacilities.status).toBe(200);
+      expect(listFacilities.body.ok).toBe(true);
+      expect(Array.isArray(listFacilities.body.docs)).toBe(true);
+
+      const listCatalog = await request(app).get('/api/equipment-catalog');
+      expect(listCatalog.status).toBe(200);
+      expect(listCatalog.body.ok).toBe(true);
+      expect(Array.isArray(listCatalog.body.docs)).toBe(true);
     });
 
     it('GET /api/cron/equipment-reminders returns 200 ok and emails ishan.madhuranga@scot.lk & disitha@scot.lk', async () => {

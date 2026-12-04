@@ -73,6 +73,10 @@ import {
   saveEquipmentCatalogItem,
   removeEquipmentCatalogItem,
 } from './equipmentCatalogService';
+import {
+  subscribeToRoomFacilities,
+  saveRoomFacilityConfig,
+} from './roomFacilitiesService';
 
 import {
   subscribeToStaffAcknowledgements,
@@ -365,5 +369,84 @@ describe('Firestore CRUD Services — Full GET / POST / UPDATE / DELETE Verifica
         room_rm1: expect.objectContaining({ warnedAt: '2026-12-03T08:00:00.000Z' }),
       })
     );
+  });
+
+  // ── Room Facilities Service (API Read Fallback + Immediate Broadcast) ──────
+  it('roomFacilitiesService falls back to GET /api/room-facilities on permission error and broadcasts edits immediately', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        docs: [
+          {
+            id: 'building-1-main__board-room',
+            building: 'Building 1 (Main)',
+            room: 'Board Room',
+            hasMonitor: true,
+            monitor: 'Monitor 4K',
+            hasProjector: false,
+            chromecast: true,
+            powerExtension: true,
+            expandable: true,
+            capacity: 10,
+            maxCapacity: 14,
+            customTags: ['Smart Board'],
+          },
+        ],
+      }),
+    });
+
+    mockOnSnapshot.mockImplementationOnce((_col, _onNext, onErr) => {
+      onErr(new Error('Missing or insufficient permissions'));
+      return () => {};
+    });
+
+    const received = [];
+    const unsub = subscribeToRoomFacilities((merged) => received.push(merged));
+
+    await new Promise((r) => setTimeout(r, 15));
+    expect(fetchSpy).toHaveBeenCalledWith('/api/room-facilities', expect.objectContaining({ method: 'GET' }));
+    const latestFromApi = received[received.length - 1];
+    expect(latestFromApi['Building 1 (Main)']['Board Room'].customTags).toEqual(['Smart Board']);
+    expect(latestFromApi['Building 1 (Main)']['Board Room'].hasProjector).toBe(false);
+
+    // Saving via backend API fallback immediately updates active subscribers
+    mockSetDoc.mockRejectedValueOnce(new Error('Missing or insufficient permissions'));
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        persisted: true,
+        roomConfig: {
+          id: 'building-1-main__board-room',
+          building: 'Building 1 (Main)',
+          room: 'Board Room',
+          hasMonitor: true,
+          monitor: 'Monitor 4K',
+          hasProjector: true,
+          projector: 'Laser Projector',
+          chromecast: false,
+          powerExtension: true,
+          expandable: true,
+          capacity: 10,
+          maxCapacity: 14,
+          customTags: ['Smart Board', 'Sound System'],
+        },
+      }),
+    });
+
+    await saveRoomFacilityConfig(
+      'Building 1 (Main)',
+      'Board Room',
+      { hasMonitor: true, hasProjector: true, projector: 'Laser Projector', customTags: ['Smart Board', 'Sound System'] },
+      'disitha@scot.lk'
+    );
+
+    const latestAfterSave = received[received.length - 1];
+    expect(latestAfterSave['Building 1 (Main)']['Board Room'].projector).toBe('Laser Projector');
+    expect(latestAfterSave['Building 1 (Main)']['Board Room'].customTags).toEqual(['Smart Board', 'Sound System']);
+
+    unsub();
+    fetchSpy.mockRestore();
   });
 });

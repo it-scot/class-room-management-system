@@ -13,6 +13,29 @@ import { EQUIPMENT_ITEMS } from '../utils/constants';
 
 const CATALOG_COL = 'equipment_catalog';
 
+// Shared in-memory cache + listener bus so Admin catalog edits sync immediately across all screens
+// even if direct Firestore client reads fall back to the backend API.
+const _catalogDocs = new Map();
+const _catalogListeners = new Set();
+let _hasLoadedCatalog = false;
+
+const getMergedCatalogFromCache = () =>
+  mergeEquipmentCatalog(Array.from(_catalogDocs.values()));
+
+const emitEquipmentCatalog = () => {
+  const merged = getMergedCatalogFromCache();
+  _catalogListeners.forEach((cb) => {
+    try {
+      cb(merged);
+    } catch {
+      // ignore individual subscriber errors
+    }
+  });
+  return merged;
+};
+
+export const getCachedEquipmentCatalog = () => getMergedCatalogFromCache();
+
 const postCatalogApi = async (endpoint, body) => {
   const token = await auth?.currentUser?.getIdToken?.().catch(() => null);
   const res = await fetch(endpoint, {
@@ -80,22 +103,71 @@ export const mergeEquipmentCatalog = (firestoreDocs = []) => {
   return merged;
 };
 
+export const fetchEquipmentCatalogFromApi = async () => {
+  if (typeof fetch !== 'function') return null;
+  const res = await fetch('/api/equipment-catalog', {
+    method: 'GET',
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok || !Array.isArray(data.docs)) {
+    throw new Error(data.error || `Failed to load equipment catalog (${res.status})`);
+  }
+  _catalogDocs.clear();
+  data.docs.forEach((d) => {
+    if (d && d.id) _catalogDocs.set(d.id, d);
+  });
+  _hasLoadedCatalog = true;
+  return emitEquipmentCatalog();
+};
+
 /**
- * Subscribe in real time to the merged equipment catalog.
+ * Subscribe in real time to the merged equipment catalog (with automatic backend API fallback).
  */
 export const subscribeToEquipmentCatalog = (callback, onError) => {
-  return onSnapshot(
-    collection(db, CATALOG_COL),
-    (snap) => {
-      const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      callback(mergeEquipmentCatalog(docs));
-    },
-    (err) => {
-      console.warn('[subscribeToEquipmentCatalog] Falling back to defaults:', err?.message || err);
-      callback(EQUIPMENT_ITEMS);
-      if (onError) onError(err);
+  _catalogListeners.add(callback);
+  if (_hasLoadedCatalog) {
+    callback(getMergedCatalogFromCache());
+  }
+
+  const handleFallbackFetch = (err) => {
+    console.warn('[subscribeToEquipmentCatalog] Direct Firestore read unavailable, loading via backend API:', err?.message || err);
+    fetchEquipmentCatalogFromApi()
+      .then((merged) => {
+        if (!merged) callback(getMergedCatalogFromCache());
+      })
+      .catch(() => {
+        callback(getMergedCatalogFromCache());
+        if (onError) onError(err);
+      });
+  };
+
+  let unsubFirestore = () => {};
+  try {
+    unsubFirestore = onSnapshot(
+      collection(db, CATALOG_COL),
+      (snap) => {
+        _catalogDocs.clear();
+        snap.docs.forEach((d) => {
+          _catalogDocs.set(d.id, { id: d.id, ...d.data() });
+        });
+        _hasLoadedCatalog = true;
+        emitEquipmentCatalog();
+      },
+      handleFallbackFetch
+    );
+  } catch (err) {
+    handleFallbackFetch(err);
+  }
+
+  return () => {
+    _catalogListeners.delete(callback);
+    try {
+      unsubFirestore();
+    } catch {
+      // ignore cleanup errors
     }
-  );
+  };
 };
 
 /**
@@ -124,6 +196,9 @@ export const saveEquipmentCatalogItem = async (item, adminEmail = 'admin@scot.lk
 
   try {
     await setDoc(doc(db, CATALOG_COL, id), payload, { merge: true });
+    _catalogDocs.set(id, { ...payload, updatedAt: new Date().toISOString() });
+    _hasLoadedCatalog = true;
+    emitEquipmentCatalog();
     return payload;
   } catch (fsErr) {
     console.warn('[saveEquipmentCatalogItem] Direct Firestore write failed, trying backend API:', fsErr?.message || fsErr);
@@ -131,7 +206,11 @@ export const saveEquipmentCatalogItem = async (item, adminEmail = 'admin@scot.lk
       item: { ...item, id, tags: payload.tags, maxQuantity: payload.maxQuantity },
       adminEmail,
     });
-    return data.item || payload;
+    const saved = data.item || { ...payload, updatedAt: new Date().toISOString() };
+    _catalogDocs.set(saved.id || id, saved);
+    _hasLoadedCatalog = true;
+    emitEquipmentCatalog();
+    return saved;
   }
 };
 
@@ -150,11 +229,17 @@ export const removeEquipmentCatalogItem = async (itemId, adminEmail = 'admin@sco
       },
       { merge: true }
     );
+    _catalogDocs.set(itemId, { ...(_catalogDocs.get(itemId) || {}), id: itemId, deleted: true });
+    _hasLoadedCatalog = true;
+    emitEquipmentCatalog();
   } catch (fsErr) {
     console.warn('[removeEquipmentCatalogItem] Direct Firestore delete failed, trying backend API:', fsErr?.message || fsErr);
     await postCatalogApi('/api/equipment-catalog/delete', {
       itemId,
       adminEmail,
     });
+    _catalogDocs.set(itemId, { ...(_catalogDocs.get(itemId) || {}), id: itemId, deleted: true });
+    _hasLoadedCatalog = true;
+    emitEquipmentCatalog();
   }
 };
