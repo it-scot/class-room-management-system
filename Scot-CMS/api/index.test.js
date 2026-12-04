@@ -285,10 +285,15 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.ok).toBe(true);
-      // 3 emails: (1) requester/bookFor/supervisor calendar invite, (2) equipment team alert, (3) dedicated supervisor notice
+      // 3 emails: (1) requester/bookFor/supervisor calendar invite, (2) equipment team alert, (3) threaded supervisor notice in same email chain
       expect(sendMailMock).toHaveBeenCalledTimes(3);
+      const primaryMail = sendMailMock.mock.calls[0][0];
       const supervisorMail = sendMailMock.mock.calls[2][0];
+      expect(primaryMail.messageId).toContain('eq-booking-eq_sup_alert_1');
       expect(supervisorMail.to).toBe('duminda@scot.lk');
+      expect(supervisorMail.cc).toContain('requester@scot.lk');
+      expect(supervisorMail.inReplyTo).toBe(primaryMail.messageId);
+      expect(supervisorMail.references).toEqual([primaryMail.messageId]);
       expect(supervisorMail.subject).toContain('Supervisor Notice');
       expect(supervisorMail.html).toContain('Classroom 101');
       expect(supervisorMail.html).toContain('Projector (Projector 1)');

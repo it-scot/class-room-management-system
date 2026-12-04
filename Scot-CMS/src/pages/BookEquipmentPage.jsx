@@ -327,19 +327,45 @@ const BookEquipmentPage = () => {
     .sort()
     .join(',')}`;
 
-  const needsRoomSuggestionDecision =
-    roomTimeConflicts.length === 0 && availableEquippedRooms.length > 0;
+  const hasSelectedTimeWindow = Boolean(
+    formData.date && formData.startTime && formData.endTime && formData.endTime > formData.startTime
+  );
+  const hasChosenLocation = Boolean(
+    formData.locationOption &&
+    (formData.locationOption !== 'Other' || (formData.location || formData.customLocation || '').trim())
+  );
 
-  // Unified priority evaluator whenever Date, Time, or Location changes on Step 1:
-  // Applies ONLY when room-checked equipment (Monitor, Projector, Extension Cord) is selected:
-  // 1) Room already booked & overlapping time -> Hard-block conflict popup
-  // 2) Selected location lacks requested built-in equipment while equipped rooms exist -> Available Rooms popup
+  const needsRoomSuggestionDecision =
+    hasSelectedTimeWindow &&
+    hasChosenLocation &&
+    roomTimeConflicts.length === 0 &&
+    availableEquippedRooms.length > 0;
+
+  // Unified priority evaluator whenever Location or Time changes on Step 1:
+  // Applies ONLY when room-checked equipment (Monitor, Projector, Extension Cord) is selected
+  // AND BOTH Location + Start/End Time have been chosen:
+  // 1) Room already booked & overlapping time -> Hard-block conflict popup (suggest changing location or time)
+  // 2) Selected location lacks requested built-in equipment while equipped rooms exist -> Open Available Equipped Rooms panel & popup
   // 3) Selected free classroom already has requested built-in equipment -> Duplicate Equipment popup
   const evaluateBookingConstraints = (patch = {}, { forceSuggestionPopup = true } = {}) => {
     const next = { ...formData, ...patch };
 
     // Portable items (Camera, Tripod, Sound System, Portable Whiteboard, etc.) skip all room/overlap interference
     if (!hasRoomOverlapCheckedItems(next.items)) {
+      setRoomTimeConflictModalOpen(false);
+      setRoomSuggestionModalOpen(false);
+      setDuplicateModalOpen(false);
+      return;
+    }
+
+    const hasTimeWindow = Boolean(next.date && next.startTime && next.endTime && next.endTime > next.startTime);
+    const hasVenueChosen = Boolean(
+      next.locationOption &&
+      (next.locationOption !== 'Other' || (next.location || next.customLocation || '').trim())
+    );
+
+    // Wait until BOTH Start & End Time and Location are selected before checking overlaps & opening panels
+    if (!hasTimeWindow || !hasVenueChosen) {
       setRoomTimeConflictModalOpen(false);
       setRoomSuggestionModalOpen(false);
       setDuplicateModalOpen(false);
@@ -365,31 +391,23 @@ const BookEquipmentPage = () => {
     setRoomTimeConflictModalOpen(false);
 
     // Priority 2: Location lacks requested built-in equipment while equipped classrooms are available
-    const hasTimeWindow = Boolean(next.date && next.startTime && next.endTime && next.endTime > next.startTime);
-    const hasVenueChosen = Boolean(
-      next.locationOption &&
-      (next.locationOption !== 'Other' || (next.location || next.customLocation || '').trim())
-    );
     const hasValidOverrideReason = (next.availableRoomsOverrideReason || '').trim().length >= 3;
-
-    if (next.date && (hasVenueChosen || hasTimeWindow)) {
-      const matchingRooms = findAvailableEquippedRooms({
-        selectedItems: next.items,
-        date: next.date,
-        startTime: next.startTime,
-        endTime: next.endTime,
-        roomBookings: allRoomBookings,
-        excludeVenueOption: next.locationOption,
-        roomFacilities,
-      });
-      if (matchingRooms.length > 0) {
-        setDuplicateModalOpen(false);
-        if (forceSuggestionPopup && !hasValidOverrideReason) {
-          setRoomSuggestionError('');
-          setRoomSuggestionModalOpen(true);
-        }
-        return;
+    const matchingRooms = findAvailableEquippedRooms({
+      selectedItems: next.items,
+      date: next.date,
+      startTime: next.startTime,
+      endTime: next.endTime,
+      roomBookings: allRoomBookings,
+      excludeVenueOption: next.locationOption,
+      roomFacilities,
+    });
+    if (matchingRooms.length > 0) {
+      setDuplicateModalOpen(false);
+      if (forceSuggestionPopup && !hasValidOverrideReason) {
+        setRoomSuggestionError('');
+        setRoomSuggestionModalOpen(true);
       }
+      return;
     }
     setRoomSuggestionModalOpen(false);
 
@@ -1651,39 +1669,33 @@ const BookEquipmentPage = () => {
                       ? 'Confirm time, Building 1 location, reason, and recipient details.'
                       : isPortableOnlyBooking
                       ? 'No room or time-overlap interference — assign directly to one of your booked rooms below, or choose any venue & time within daily stock.'
-                      : 'Start by choosing your venue/location — we\'ll immediately show equipped classrooms & open times before you set your schedule.'}
+                      : 'Choose your venue/location and time slot — we\'ll check overlaps and show available equipped classrooms right after you select your time.'}
                   </p>
                 </div>
 
-                {/* 3-Day Advance Rule Notice */}
-                <div className="bg-amber-500/[0.09] border border-amber-400/25 rounded-2xl p-3.5 text-xs sm:text-sm text-amber-200 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-amber-400/15 ring-1 ring-amber-400/25 flex items-center justify-center shrink-0">
-                    <CalendarDaysIcon className="w-4 h-4 text-amber-300" />
+                {/* Selected Date Summary Bar (Date was already selected on Step 0 — no duplicate date input) */}
+                <div className="bg-amber-500/[0.09] border border-amber-400/25 rounded-2xl px-4 py-3 text-xs sm:text-sm text-amber-200 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-amber-400/15 ring-1 ring-amber-400/25 flex items-center justify-center shrink-0">
+                      <CalendarDaysIcon className="w-4 h-4 text-amber-300" />
+                    </div>
+                    <span>
+                      Booking Date: <strong className="text-white">{formatDate(formData.date)}</strong>
+                      <span className="text-amber-200/75 text-xs ml-2">(3-day advance verified)</span>
+                    </span>
                   </div>
-                  <span>
-                    Equipment must be booked at least <strong>3 days in advance</strong>. Earliest selectable date:{' '}
-                    <strong>{formatDate(minEqDate)}</strong>.
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStep(0)}
+                    className="text-xs font-semibold text-amber-200 hover:text-white underline shrink-0"
+                  >
+                    Change Date
+                  </button>
                 </div>
 
-                {/* GENERATOR-ONLY SIMPLIFIED FORM: Date -> Time -> Location (Building 1) */}
+                {/* GENERATOR-ONLY SIMPLIFIED FORM: Time -> Location (Building 1) */}
                 {isGeneratorOnlyBooking ? (
                   <>
-                    {/* Date (already selected 3 days in advance) */}
-                    <div className="input-group">
-                      <label className="input-label" htmlFor="eq-date">Date (3 Days Advance Required) *</label>
-                      <input
-                        id="eq-date"
-                        type="date"
-                        required
-                        min={minEqDateStr}
-                        value={formData.date}
-                        onChange={(e) => handleDateChange(e.target.value)}
-                        className="input"
-                      />
-                      <ErrorMsg msg={errors.date} />
-                    </div>
-
                     {/* Time */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                       <div className="input-group">
@@ -1981,201 +1993,9 @@ const BookEquipmentPage = () => {
                       </div>
                     </div>
                   )}
-
-                  {/* Inline Duplicate Equipment Warning & Reason Input Box */}
-                  {roomTimeConflicts.length === 0 && roomEquipmentOverlaps.length > 0 && (
-                    <div
-                      id="duplicate-equipment-warning"
-                      className="mt-3 rounded-2xl bg-amber-500/10 border border-amber-400/40 p-4 space-y-3 animate-fade-in"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <ExclamationTriangleIcon className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-                        <div className="flex-1">
-                          <p className="text-sm font-bold text-amber-200">
-                            This classroom already has{' '}
-                            {roomEquipmentOverlaps.map((o) => o.itemName).join(', ')}!
-                          </p>
-                          <p className="text-xs text-amber-200/80 mt-0.5">
-                            Please explain why you need an additional unit, or remove it from your request.
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="space-y-3">
-                        {roomEquipmentOverlaps.map((ov) => (
-                          <div
-                            key={ov.itemId}
-                            className="rounded-xl bg-[#0b1120]/80 border border-amber-400/25 p-3 space-y-2"
-                          >
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <label
-                                htmlFor={`dup-reason-inline-${ov.itemId}`}
-                                className="text-xs font-semibold text-amber-200"
-                              >
-                                {ov.room} already has a {ov.itemName} ({ov.builtInLabel}). Why do you need another one? *
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => removeDuplicateItem(ov.itemId)}
-                                className="text-[11px] font-semibold text-red-300 hover:text-red-200 underline"
-                              >
-                                Remove {ov.itemName}
-                              </button>
-                            </div>
-                            <textarea
-                              id={`dup-reason-inline-${ov.itemId}`}
-                              rows={2}
-                              className="input resize-none text-xs"
-                              placeholder={`Explain why you need an extra ${ov.itemName} in ${ov.room}…`}
-                              value={(formData.duplicateItemReasons || {})[ov.itemId] || ''}
-                              onChange={(e) => updateDuplicateReason(ov.itemId, e.target.value)}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                      <ErrorMsg msg={errors.duplicateItemReasons} />
-                    </div>
-                  )}
                 </div>
 
-                {/* 2. SECOND: Available Locations With This Equipment & Open Time Slots (pushes user to book an equipped room, or requires compulsory reason) */}
-                {needsRoomSuggestionDecision && (
-                  <div
-                    id="available-equipped-rooms-banner"
-                    className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4 space-y-3.5 animate-fade-in"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <div className="flex items-start gap-2.5">
-                        <BuildingOffice2Icon className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-                        <div className="text-xs">
-                          <p className="font-bold text-emerald-200 text-sm">
-                            Available Locations With This Equipment ({availableEquippedRooms.length}) — {formatDate(formData.date)}
-                            {formData.startTime && formData.endTime && freeSlotEquippedRooms.length > 0
-                              ? ` · ${freeSlotEquippedRooms.length} Free ${formData.startTime}–${formData.endTime}`
-                              : ''}
-                          </p>
-                          <p className="text-emerald-200/80 mt-0.5">
-                            {formData.location?.trim()
-                              ? `${formData.location} does not include your requested built-in equipment. `
-                              : ''}
-                            Recommended: book one of the equipped classrooms below instead of moving portable equipment.
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRoomSuggestionError('');
-                          setRoomSuggestionModalOpen(true);
-                        }}
-                        className="btn-secondary btn-sm border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20 shrink-0"
-                      >
-                        Open Pop-Up ({availableEquippedRooms.length})
-                      </button>
-                    </div>
-
-                    {/* Inline Equipped Locations List with Free Time Slots & Direct "Book This Room" Action */}
-                    <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
-                      {availableEquippedRooms.map((r) => (
-                        <div
-                          key={r.venueLabel}
-                          className={`rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                            r.isFreeForRequestedSlot
-                              ? 'bg-[#0b1120]/85 border-emerald-400/30'
-                              : 'bg-[#0b1120]/65 border-white/10'
-                          }`}
-                        >
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-bold text-white text-xs sm:text-sm">
-                                {r.buildingShort} - {r.room}
-                              </span>
-                              <span className="text-[11px] text-slate-400">
-                                ({r.expandable ? `${r.capacity}–${r.maxCapacity}` : r.maxCapacity} seats)
-                              </span>
-                              {formData.startTime && formData.endTime && (
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    r.isFreeForRequestedSlot
-                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                                      : 'bg-sky-500/15 text-sky-300 border border-sky-500/25'
-                                  }`}
-                                >
-                                  {r.isFreeForRequestedSlot ? `✓ Free ${formData.startTime}–${formData.endTime}` : 'Free Other Slots'}
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-primary-300">
-                              <span className="text-slate-400">Built-In:</span> {r.matchedSummary}
-                            </p>
-                            <p className="text-[11px] text-slate-300">
-                              <span className="text-slate-400">Available Times:</span>{' '}
-                              <span className="font-medium text-emerald-200">{r.freeSlots.join(', ')}</span>
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleBookSuggestedRoom(r)}
-                            className="btn-success btn-sm shrink-0 whitespace-nowrap"
-                          >
-                            Book This Room
-                            <ArrowRightIcon className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* Compulsory Reason Box whenever user ignores the available equipped rooms above */}
-                    <div className="rounded-xl bg-red-500/10 border border-red-400/35 p-3.5 space-y-2">
-                      <div className="flex items-start gap-2">
-                        <ExclamationTriangleIcon className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                        <div className="text-xs text-red-200">
-                          <label
-                            htmlFor="override-available-rooms-reason-inline"
-                            className="block font-bold text-red-100"
-                          >
-                            Ignoring the available equipped rooms above &amp; continuing with{' '}
-                            {formData.location?.trim() || 'your chosen location'}? Reason is compulsory *
-                          </label>
-                          <p className="text-[11px] text-red-200/80 mt-0.5">
-                            You must provide a valid reason below to proceed. Your supervisor will automatically be notified with your reason and the available equipped rooms.
-                          </p>
-                        </div>
-                      </div>
-                      <textarea
-                        id="override-available-rooms-reason-inline"
-                        rows={2}
-                        required
-                        className="input resize-none text-xs border-red-400/35 focus:ring-red-400/60"
-                        placeholder={`Compulsory: explain why you cannot use the equipped rooms above and must book ${formData.location?.trim() || 'this location'}…`}
-                        value={formData.availableRoomsOverrideReason || ''}
-                        onChange={(e) => {
-                          update({ availableRoomsOverrideReason: e.target.value });
-                          clearErr('availableRoomsOverrideReason');
-                          if (roomSuggestionError) setRoomSuggestionError('');
-                        }}
-                      />
-                      <ErrorMsg msg={errors.availableRoomsOverrideReason} />
-                    </div>
-                  </div>
-                )}
-
-                {/* 3. THIRD: Date & Time Selection */}
-                <div className="input-group">
-                  <label className="input-label" htmlFor="eq-date">Date (3 Days Advance Required) *</label>
-                  <input
-                    id="eq-date"
-                    type="date"
-                    required
-                    min={minEqDateStr}
-                    value={formData.date}
-                    onChange={(e) => handleDateChange(e.target.value)}
-                    className="input"
-                  />
-                  <ErrorMsg msg={errors.date} />
-                </div>
-
-                {/* Time */}
+                {/* 2. SECOND: Start & End Time Selection (Overlap check + Equipped Rooms Panel trigger ONLY after time is selected) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   <div className="input-group">
                     <label className="input-label" htmlFor="eq-start-time">Start Time *</label>
@@ -2187,9 +2007,11 @@ const BookEquipmentPage = () => {
                         update({ startTime: e.target.value, endTime: '' });
                         clearErr('startTime');
                         clearErr('endTime');
+                        clearErr('overlap');
                         clearErr('locationConflict');
                         setRoomTimeConflictModalOpen(false);
                         setRoomSuggestionModalOpen(false);
+                        setDuplicateModalOpen(false);
                       }}
                     >
                       <option value="">— select —</option>
@@ -2221,6 +2043,7 @@ const BookEquipmentPage = () => {
                   </div>
                 </div>
 
+                {/* 3. AFTER SELECTING TIME: Overlap Check & Available Equipped Rooms / Duplicate Panels */}
                 {/* Room Time Conflict Warning (Hard Block when chosen room is already booked during this time) */}
                 {roomTimeConflicts.length > 0 && (
                   <div
@@ -2274,14 +2097,14 @@ const BookEquipmentPage = () => {
                   </div>
                 )}
 
-                {/* Equipment Time-Slot Overlap Warning (Blocks double-booking by date, time, stock & venue) */}
+                {/* Equipment Time-Slot Overlap Warning (Blocks double-booking by date, time, stock & venue + suggests editing time/location) */}
                 {(equipmentTimeOverlaps.length > 0 || errors.overlap) && (
                   <div
                     id="equipment-overlap-error"
                     className="rounded-2xl bg-red-500/15 border border-red-500/45 p-4 flex items-start gap-3 animate-fade-in"
                   >
                     <ExclamationTriangleIcon className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-                    <div className="space-y-1 text-xs text-red-200">
+                    <div className="space-y-2 text-xs text-red-200 flex-1">
                       <p className="font-bold text-red-300 text-sm">
                         Equipment Booking Overlap Detected
                       </p>
@@ -2290,7 +2113,197 @@ const BookEquipmentPage = () => {
                           ? equipmentTimeOverlaps.join('\n')
                           : errors.overlap}
                       </p>
+                      <div className="flex flex-wrap gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={handleChooseAnotherTime}
+                          className="btn-secondary btn-sm border-amber-400/40 text-amber-200 hover:bg-amber-500/20"
+                        >
+                          Edit Time Slot
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleChooseAnotherLocation}
+                          className="btn-secondary btn-sm border-red-400/40 text-red-200 hover:bg-red-500/20"
+                        >
+                          Edit Location
+                        </button>
+                      </div>
                     </div>
+                  </div>
+                )}
+
+                {/* Available Equipped Classrooms Panel (Opens ONLY AFTER selecting Location + Start & End Time) */}
+                {needsRoomSuggestionDecision && (
+                  <div
+                    id="available-equipped-rooms-banner"
+                    className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4 space-y-3.5 animate-fade-in"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5">
+                        <BuildingOffice2Icon className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                        <div className="text-xs">
+                          <p className="font-bold text-emerald-200 text-sm">
+                            Available Locations With This Equipment ({availableEquippedRooms.length}) — {formatDate(formData.date)}
+                            {formData.startTime && formData.endTime && freeSlotEquippedRooms.length > 0
+                              ? ` · ${freeSlotEquippedRooms.length} Free ${formData.startTime}–${formData.endTime}`
+                              : ''}
+                          </p>
+                          <p className="text-emerald-200/80 mt-0.5">
+                            {formData.location?.trim()
+                              ? `${formData.location} does not include your requested built-in equipment. `
+                              : ''}
+                            Switch to one of the equipped classrooms below, or enter a compulsory reason to proceed and notify your supervisor via email chain.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoomSuggestionError('');
+                          setRoomSuggestionModalOpen(true);
+                        }}
+                        className="btn-secondary btn-sm border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20 shrink-0"
+                      >
+                        Open Pop-Up ({availableEquippedRooms.length})
+                      </button>
+                    </div>
+
+                    {/* Inline Equipped Locations List with Free Time Slots & Direct "Book This Room" Action */}
+                    <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                      {availableEquippedRooms.map((r) => (
+                        <div
+                          key={r.venueLabel}
+                          className={`rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                            r.isFreeForRequestedSlot
+                              ? 'bg-[#0b1120]/85 border-emerald-400/30'
+                              : 'bg-[#0b1120]/65 border-white/10'
+                          }`}
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-white text-xs sm:text-sm">
+                                {r.buildingShort} - {r.room}
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                ({r.expandable ? `${r.capacity}–${r.maxCapacity}` : r.maxCapacity} seats)
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  r.isFreeForRequestedSlot
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                    : 'bg-sky-500/15 text-sky-300 border border-sky-500/25'
+                                }`}
+                              >
+                                {r.isFreeForRequestedSlot ? `✓ Free ${formData.startTime}–${formData.endTime}` : 'Free Other Slots'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-primary-300">
+                              <span className="text-slate-400">Built-In:</span> {r.matchedSummary}
+                            </p>
+                            <p className="text-[11px] text-slate-300">
+                              <span className="text-slate-400">Available Times:</span>{' '}
+                              <span className="font-medium text-emerald-200">{r.freeSlots.join(', ')}</span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleBookSuggestedRoom(r)}
+                            className="btn-success btn-sm shrink-0 whitespace-nowrap"
+                          >
+                            Book This Room
+                            <ArrowRightIcon className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Compulsory Reason Box whenever user ignores the available equipped rooms above */}
+                    <div className="rounded-xl bg-red-500/10 border border-red-400/35 p-3.5 space-y-2">
+                      <div className="flex items-start gap-2">
+                        <ExclamationTriangleIcon className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                        <div className="text-xs text-red-200">
+                          <label
+                            htmlFor="override-available-rooms-reason-inline"
+                            className="block font-bold text-red-100"
+                          >
+                            Still proceeding with {formData.location?.trim() || 'this location'} (equipment not available here)? Reason is required *
+                          </label>
+                          <p className="text-[11px] text-red-200/80 mt-0.5">
+                            You must provide a valid reason below to proceed. Your supervisor will automatically be notified in the booking email chain with your reason and the available equipped rooms.
+                          </p>
+                        </div>
+                      </div>
+                      <textarea
+                        id="override-available-rooms-reason-inline"
+                        rows={2}
+                        required
+                        className="input resize-none text-xs border-red-400/35 focus:ring-red-400/60"
+                        placeholder={`Compulsory: explain why you cannot use the equipped rooms above and must book ${formData.location?.trim() || 'this location'}…`}
+                        value={formData.availableRoomsOverrideReason || ''}
+                        onChange={(e) => {
+                          update({ availableRoomsOverrideReason: e.target.value });
+                          clearErr('availableRoomsOverrideReason');
+                          if (roomSuggestionError) setRoomSuggestionError('');
+                        }}
+                      />
+                      <ErrorMsg msg={errors.availableRoomsOverrideReason} />
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Duplicate Equipment Warning & Reason Input Box (shown after selecting time when chosen classroom already has built-in item) */}
+                {hasSelectedTimeWindow && roomTimeConflicts.length === 0 && roomEquipmentOverlaps.length > 0 && (
+                  <div
+                    id="duplicate-equipment-warning"
+                    className="rounded-2xl bg-amber-500/10 border border-amber-400/40 p-4 space-y-3 animate-fade-in"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <ExclamationTriangleIcon className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                      <div className="flex-1">
+                        <p className="text-sm font-bold text-amber-200">
+                          This classroom already has{' '}
+                          {roomEquipmentOverlaps.map((o) => o.itemName).join(', ')}!
+                        </p>
+                        <p className="text-xs text-amber-200/80 mt-0.5">
+                          Please explain why you need an additional unit, or remove it from your request.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      {roomEquipmentOverlaps.map((ov) => (
+                        <div
+                          key={ov.itemId}
+                          className="rounded-xl bg-[#0b1120]/80 border border-amber-400/25 p-3 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <label
+                              htmlFor={`dup-reason-inline-${ov.itemId}`}
+                              className="text-xs font-semibold text-amber-200"
+                            >
+                              {ov.room} already has a {ov.itemName} ({ov.builtInLabel}). Why do you need another one? *
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => removeDuplicateItem(ov.itemId)}
+                              className="text-[11px] font-semibold text-red-300 hover:text-red-200 underline"
+                            >
+                              Remove {ov.itemName}
+                            </button>
+                          </div>
+                          <textarea
+                            id={`dup-reason-inline-${ov.itemId}`}
+                            rows={2}
+                            className="input resize-none text-xs"
+                            placeholder={`Explain why you need an extra ${ov.itemName} in ${ov.room}…`}
+                            value={(formData.duplicateItemReasons || {})[ov.itemId] || ''}
+                            onChange={(e) => updateDuplicateReason(ov.itemId, e.target.value)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <ErrorMsg msg={errors.duplicateItemReasons} />
                   </div>
                 )}
 

@@ -2342,13 +2342,17 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
 
       const transporter = getTransporter();
       const mailTasks = [];
+      const bookingThreadMessageId = `<eq-booking-${String(booking.id || Date.now()).replace(/[^a-zA-Z0-9._-]/g, '')}@scot.lk>`;
+      const primaryBookingSubject = `[${APP_TAG}] Equipment Booking Confirmed: ${itemsText} (${booking.date})`;
+
       if (recipients.length > 0) {
         mailTasks.push(
           transporter.sendMail({
-            from:    `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
-            to:      recipients.join(', '),
-            subject: `[${APP_TAG}] Equipment Booking Confirmed: ${itemsText} (${booking.date})`,
-            html:    equipmentBookingHtml(booking, 'Equipment Booking Confirmed'),
+            from:      `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
+            to:        recipients.join(', '),
+            messageId: bookingThreadMessageId,
+            subject:   primaryBookingSubject,
+            html:      equipmentBookingHtml(booking, 'Equipment Booking Confirmed'),
             icalEvent: {
               filename: 'equipment-invitation.ics',
               method: 'request',
@@ -2370,19 +2374,23 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
         );
       }
 
-      // Dedicated Supervisor Escalation Email when user skipped available equipped rooms
+      // Dedicated Supervisor Escalation Email chained onto the booking thread when user skipped available equipped rooms
       const supervisorEmailClean = String(booking.supervisorEmail || '').trim().toLowerCase();
       if (
         supervisorEmailClean &&
         Array.isArray(booking.skippedAvailableRooms) &&
         booking.skippedAvailableRooms.length > 0
       ) {
+        const chainCcList = recipients.filter((em) => em && em !== supervisorEmailClean);
         mailTasks.push(
           transporter.sendMail({
-            from:    `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
-            to:      supervisorEmailClean,
-            subject: `[${APP_TAG}] ⚠️ Supervisor Notice: Equipment Booked While Equipped Rooms Were Available (${itemsText} · ${booking.date})`,
-            html:    supervisorEquippedRoomsAlertHtml(booking),
+            from:       `"${APP_NAME}" <${process.env.GMAIL_USER}>`,
+            to:         supervisorEmailClean,
+            ...(chainCcList.length > 0 ? { cc: chainCcList.join(', ') } : {}),
+            inReplyTo:  bookingThreadMessageId,
+            references: [bookingThreadMessageId],
+            subject:    `Re: ${primaryBookingSubject} — ⚠️ Supervisor Notice: Equipped Rooms Available`,
+            html:       supervisorEquippedRoomsAlertHtml(booking),
           }).then(() => console.log('[SUPERVISOR EQUIPPED ROOMS ALERT SENT] →', supervisorEmailClean))
         );
       }

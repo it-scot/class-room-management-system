@@ -586,7 +586,7 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
     });
   });
 
-  it('BookEquipmentPage Step 1 puts Venue/Location first, immediately displays available equipped locations with times, and strictly enforces compulsory reason if ignored', () => {
+  it('BookEquipmentPage Step 1 hides redundant Date input, places Location -> Start/End Time first, opens equipped-rooms panel ONLY after selecting time, and enforces compulsory reason', () => {
     render(
       <MemoryRouter>
         <BookEquipmentPage />
@@ -599,16 +599,30 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
     fireEvent.click(projectorCards[projectorCards.length - 1]);
     fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
 
+    // NO duplicate Date input on Step 1 (already chosen on Step 0)
+    expect(document.getElementById('eq-date')).toBeNull();
+
     // Verify DOM order: Venue / Location comes BEFORE Start Time & End Time
     const venueSelect = screen.getByLabelText(/Venue \/ Location \*/i);
     const startTimeSelect = screen.getByLabelText(/Start Time \*/i);
+    const endTimeSelect = screen.getByLabelText(/End Time \*/i);
     expect(
       Boolean(venueSelect.compareDocumentPosition(startTimeSelect) & Node.DOCUMENT_POSITION_FOLLOWING)
     ).toBe(true);
 
-    // Select Building 2 - Library FIRST (before picking any times) -> Available Equipped Locations & Times appear immediately + popup opens
+    // Select Building 2 - Library BEFORE picking times -> panel & popup MUST NOT open yet
     fireEvent.change(venueSelect, { target: { value: 'Building 2 - Library' } });
-    expect(screen.getByText(/Available Locations With This Equipment/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Available Locations With This Equipment/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Rooms With This Equipment Are Available!/i)).not.toBeInTheDocument();
+
+    // Now select Start Time & End Time -> checks overlap for date+time and IMMEDIATELY opens panel (below End Time) + popup
+    fireEvent.change(startTimeSelect, { target: { value: '09:00' } });
+    fireEvent.change(endTimeSelect, { target: { value: '11:00' } });
+    const panelEl = document.getElementById('available-equipped-rooms-banner');
+    expect(panelEl).toBeInTheDocument();
+    expect(
+      Boolean(endTimeSelect.compareDocumentPosition(panelEl) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
     expect(screen.getAllByText(/Available Times:/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/Rooms With This Equipment Are Available!/i)).toBeInTheDocument();
 
@@ -616,13 +630,7 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
     fireEvent.click(screen.getByRole('button', { name: /Go Back & Edit/i }));
     expect(screen.queryByText(/Rooms With This Equipment Are Available!/i)).not.toBeInTheDocument();
 
-    // Fill times and all other required fields EXCEPT the compulsory override reason
-    fireEvent.change(startTimeSelect, { target: { value: '09:00' } });
-    fireEvent.change(screen.getByLabelText(/End Time \*/i), { target: { value: '11:00' } });
-    // Close popup again if triggered after picking times
-    if (screen.queryByRole('button', { name: /Go Back & Edit/i })) {
-      fireEvent.click(screen.getByRole('button', { name: /Go Back & Edit/i }));
-    }
+    // Fill remaining required fields EXCEPT the compulsory override reason
     fireEvent.change(screen.getByLabelText(/Department \*/i), { target: { value: 'Admin Department' } });
     fireEvent.change(screen.getByLabelText(/Reason for Booking \*/i), { target: { value: 'Class Conduction' } });
     fireEvent.click(screen.getByRole('button', { name: /\+ Add Myself/i }));
@@ -636,7 +644,7 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
       screen.getAllByText(/Please explain why you must book this location while equipped classrooms are available/i).length
     ).toBeGreaterThan(0);
 
-    // Now enter the compulsory reason in the inline box (or modal) and proceed successfully to Step 2 Review
+    // Now enter the compulsory reason in the modal and proceed successfully to Step 2 Review
     fireEvent.change(
       screen.getByLabelText(/Why can't you use one of the available equipped rooms above\?/i),
       { target: { value: 'Library archive tables are strictly required for this exam' } }
