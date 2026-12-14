@@ -38,7 +38,7 @@ const NavLink = ({ to, label, icon: Icon, onClick }) => {
     <Link
       to={to}
       onClick={onClick}
-      className={`group relative flex items-center gap-2 px-3.5 py-2.5 rounded-full text-sm font-semibold transition-all duration-300 ease-out whitespace-nowrap
+      className={`group relative flex items-center gap-1.5 px-3 py-2 rounded-full text-[13px] font-semibold transition-all duration-300 ease-out whitespace-nowrap
         ${active
           ? 'text-primary-300'
           : 'text-slate-400 hover:text-white'
@@ -105,15 +105,15 @@ const Navbar = () => {
           </Link>
 
           {/* Desktop links */}
-          <div className="hidden xl:flex items-center gap-1 bg-white/[0.02] p-1.5 rounded-full border border-white/5 shadow-inner">
+          <div className="hidden xl:flex items-center gap-0.5 bg-white/[0.02] p-1 rounded-full border border-white/5 shadow-inner shrink-0">
             {links.map(l => <NavLink key={l.to} {...l} />)}
           </div>
 
           {/* User area */}
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <Link
               to="/doc"
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-primary-500/10 hover:bg-primary-500/20 border border-primary-500/25 text-xs font-bold text-primary-300 hover:text-primary-200 transition-all duration-300 shrink-0"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-primary-500/10 hover:bg-primary-500/20 border border-primary-500/25 text-xs font-bold text-primary-300 hover:text-primary-200 transition-all duration-300 shrink-0 whitespace-nowrap"
               title="Open Interactive User Guide (/doc)"
             >
               <BookOpenIcon className="w-4 h-4 shrink-0" />
@@ -121,32 +121,32 @@ const Navbar = () => {
             </Link>
 
             {showSignOut && (
-              <div className="flex items-center gap-2 sm:gap-3 pl-2 sm:pl-4 border-l border-white/10">
+              <div className="flex items-center gap-2 sm:gap-2.5 pl-2 sm:pl-3 border-l border-white/10 shrink-0">
                 {user ? (
-                  <div className="flex items-center gap-2 sm:gap-3">
-                    <div className="text-right hidden 2xl:block">
-                      <p className="text-sm font-bold text-white leading-none mb-1">
+                  <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+                    <div className="text-right hidden 2xl:block max-w-[130px]">
+                      <p className="text-xs font-bold text-white leading-tight truncate">
                         {user.displayName || user.email.split('@')[0]}
                       </p>
-                      <p className="text-[10px] text-primary-400 font-bold uppercase tracking-widest">
+                      <p className="text-[10px] text-primary-400 font-bold uppercase tracking-wider truncate">
                         {isAdmin ? 'Administrator' : 'Staff Member'}
                       </p>
                     </div>
                     <img
                       src={user.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.displayName || user.email)}&background=4f46e5&color=fff&bold=true`}
                       alt={user.displayName || 'User'}
-                      className="w-8 h-8 sm:w-10 sm:h-10 rounded-full ring-2 ring-primary-500/30 hover:ring-primary-500 transition-all duration-300 shadow-lg object-cover"
+                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full ring-2 ring-primary-500/30 hover:ring-primary-500 transition-all duration-300 shadow-lg object-cover shrink-0"
                     />
                   </div>
                 ) : (
-                  <div className="px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-full bg-accent-500/10 text-accent-400 border border-accent-500/20 text-[10px] sm:text-xs font-bold uppercase tracking-wide shadow-[0_0_15px_rgba(236,72,153,0.15)]">
+                  <div className="px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-full bg-accent-500/10 text-accent-400 border border-accent-500/20 text-[10px] sm:text-xs font-bold uppercase tracking-wide shadow-[0_0_15px_rgba(236,72,153,0.15)] shrink-0">
                     Admin
                   </div>
                 )}
 
                 <button
                   onClick={handleSignOut}
-                  className="hidden xl:flex flex-col items-center justify-center w-10 h-10 rounded-xl bg-white/5 text-slate-400 hover:text-red-400 hover:bg-red-500/10 hover:border-red-500/20 border border-transparent transition-all duration-300 ml-1"
+                  className="hidden xl:flex items-center justify-center w-9 h-9 rounded-xl bg-white/5 text-slate-400 hover:text-red-400 hover:bg-red-500/10 hover:border-red-500/20 border border-transparent transition-all duration-300 shrink-0"
                   title="Sign out"
                 >
                   <ArrowRightOnRectangleIcon className="w-5 h-5" />

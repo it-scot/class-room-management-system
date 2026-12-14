@@ -469,7 +469,7 @@ const DocPage = () => {
 
           {/* Main Rendered HTML Documentation */}
           <main
-            className={`rounded-3xl p-5 sm:p-9 border ${
+            className={`min-w-0 overflow-hidden rounded-3xl p-5 sm:p-8 lg:p-10 border ${
               lightMode
                 ? 'bg-white border-slate-200 shadow-sm'
                 : 'bg-[#0D1322]/75 border-white/10 shadow-2xl'
