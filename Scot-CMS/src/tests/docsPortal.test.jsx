@@ -68,6 +68,11 @@ describe('Interactive Documentation Portal (/doc & /doc/edit)', () => {
       expect(screen.getByText(/SCOT Facility Management System — Interactive User Guide/i)).toBeTruthy();
     });
 
+    // Public /doc page must NOT expose edit/customize/gallery buttons
+    expect(screen.queryByText(/Edit Docs/i)).toBeNull();
+    expect(screen.queryByText(/Customize HTML/i)).toBeNull();
+    expect(screen.queryByText(/Browse .* HD Screenshots/i)).toBeNull();
+
     // Dynamic sidebar TOC has sections extracted from <h2>
     expect(screen.getAllByText(/5\. How to Book a Room/i).length).toBeGreaterThan(0);
 

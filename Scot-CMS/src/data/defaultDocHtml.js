@@ -443,10 +443,6 @@ export const DEFAULT_DOC_HTML = `
       <summary>What if I booked Library and still need a Projector for my own session?</summary>
       <p>Your own room booking will never hard-block you. After selecting Library and your time slot, the Available Equipped Rooms panel opens — you can either click <strong>Book This Room &rarr;</strong> to move to an equipped room, or enter a compulsory reason (which automatically notifies your Supervisor in the booking email chain).</p>
     </details>
-    <details>
-      <summary>How can Administrators update this User Manual?</summary>
-      <p>Authorized administrators can open <a href="/doc/edit"><code>/doc/edit</code></a> to edit text visually, modify the raw HTML directly, insert screenshots from the gallery, and publish updates live to <code>/doc</code> immediately.</p>
-    </details>
   </div>
 </section>
 `;

@@ -9,12 +9,10 @@ import {
   MagnifyingGlassIcon,
   XMarkIcon,
   PrinterIcon,
-  PencilSquareIcon,
   ArrowTopRightOnSquareIcon,
   SunIcon,
   MoonIcon,
   Bars3BottomLeftIcon,
-  PhotoIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   MagnifyingGlassPlusIcon,
@@ -25,14 +23,9 @@ import {
 import { DEFAULT_DOC_TITLE, DEFAULT_DOC_HTML } from '../data/defaultDocHtml';
 import { fetchLiveDocumentation, subscribeToDocUpdates } from '../services/docsService';
 import { processDocHtml } from '../utils/docSanitizer';
-import { useAuth } from '../store/AuthContext';
 import '../styles/docsPortal.css';
 
 const DocPage = () => {
-  const { isAdmin } = useAuth();
-  const isSessionAdmin = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('scot_admin_auth') === 'true';
-  const canEditHighlight = isAdmin || isSessionAdmin;
-
   const [liveDoc, setLiveDoc] = useState(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -312,21 +305,6 @@ const DocPage = () => {
             </button>
 
             <Link
-              to="/doc/edit"
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all ${
-                canEditHighlight
-                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-400 hover:bg-amber-500/25'
-                  : lightMode
-                    ? 'border-slate-200 text-slate-700 hover:bg-slate-100'
-                    : 'border-white/10 text-slate-300 hover:bg-white/10'
-              }`}
-              title="Edit documentation HTML & content (Admin)"
-            >
-              <PencilSquareIcon className="w-4 h-4" />
-              <span className="hidden sm:inline">Edit Docs</span>
-            </Link>
-
-            <Link
               to="/"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/25 transition-all"
             >
@@ -399,7 +377,7 @@ const DocPage = () => {
                 <span>Official Interactive Documentation</span>
                 {liveDoc && (
                   <span className="ml-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px]">
-                    Live Custom Edition
+                    Updated Edition
                   </span>
                 )}
               </div>
@@ -407,36 +385,13 @@ const DocPage = () => {
                 {docTitle}
               </h1>
               <p className="text-sm sm:text-base text-indigo-100/85 leading-relaxed">
-                Explore step-by-step workflows, visual guides, and click any screenshot to zoom in full-screen HD.
+                Explore step-by-step workflows with highlighted screenshots and arrow callouts. Click any screenshot to zoom full-screen.
                 {formattedUpdatedAt && (
                   <span className="block text-xs text-indigo-200/75 mt-1.5">
-                    Last updated {formattedUpdatedAt} by {liveDoc.updatedBy}
+                    Last updated {formattedUpdatedAt}
                   </span>
                 )}
               </p>
-            </div>
-
-            <div className="doc-no-print flex flex-wrap items-center gap-2.5 shrink-0">
-              {processed.images.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLightboxIdx(0);
-                    setLightboxZoomed(false);
-                  }}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-bold transition-all"
-                >
-                  <PhotoIcon className="w-4 h-4" />
-                  <span>Browse {processed.images.length} HD Screenshots</span>
-                </button>
-              )}
-              <Link
-                to="/doc/edit"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-slate-900 hover:bg-indigo-50 text-xs font-extrabold shadow-lg transition-all"
-              >
-                <PencilSquareIcon className="w-4 h-4 text-indigo-600" />
-                <span>Customize HTML</span>
-              </Link>
             </div>
           </div>
         </div>
