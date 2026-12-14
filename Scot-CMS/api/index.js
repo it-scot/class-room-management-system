@@ -2762,6 +2762,115 @@ app.post('/api/room-facilities/reset', async (req, res) => {
   }
 });
 
+// ─── Interactive User Manual (/doc & /doc/edit) Live HTML Persistence ────────
+const SITE_DOCS_COLLECTION = 'site_docs';
+const USER_MANUAL_DOC_ID = 'user_manual';
+
+app.get('/api/docs', async (_, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    if (!hasFirebaseAdmin()) {
+      return res.json({ ok: true, customized: false, doc: null, source: 'default' });
+    }
+    const db = getFirestore();
+    const snap = await db.collection(SITE_DOCS_COLLECTION).doc(USER_MANUAL_DOC_ID).get();
+    if (!snap.exists) {
+      return res.json({ ok: true, customized: false, doc: null, source: 'default' });
+    }
+    const data = snap.data() || {};
+    if (data.reset || !data.html) {
+      return res.json({ ok: true, customized: false, doc: null, source: 'default' });
+    }
+    res.json({
+      ok: true,
+      customized: true,
+      source: 'firestore',
+      doc: {
+        id: USER_MANUAL_DOC_ID,
+        title: data.title || 'SCOT Facility Management System — User Guide',
+        html: data.html,
+        updatedBy: data.updatedBy || '',
+        updatedAt: data.updatedAt || '',
+      },
+    });
+  } catch (error) {
+    console.error('[DOCS GET] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to load documentation.' });
+  }
+});
+
+app.post('/api/docs/save', async (req, res) => {
+  try {
+    const { title, html, adminEmail } = req.body || {};
+    const authorized = await isAuthorizedAdminEmail(adminEmail);
+    if (!authorized) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Unauthorized: Admin @scot.lk account required to edit documentation.',
+      });
+    }
+    const htmlStr = String(html || '').trim();
+    if (!htmlStr) {
+      return res.status(400).json({ ok: false, error: 'Documentation HTML content cannot be empty.' });
+    }
+    if (htmlStr.length > 2_000_000) {
+      return res.status(400).json({ ok: false, error: 'Documentation HTML exceeds the 2 MB size limit.' });
+    }
+
+    const payload = {
+      id: USER_MANUAL_DOC_ID,
+      title: String(title || 'SCOT Facility Management System — User Guide').trim().slice(0, 180),
+      html: htmlStr,
+      reset: false,
+      updatedBy: String(adminEmail).trim().toLowerCase(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (hasFirebaseAdmin()) {
+      const db = getFirestore();
+      await db.collection(SITE_DOCS_COLLECTION).doc(USER_MANUAL_DOC_ID).set(payload, { merge: true });
+    } else if (process.env.NODE_ENV !== 'test') {
+      return res.status(503).json({
+        ok: false,
+        error: 'Database service unavailable: FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the server.',
+      });
+    }
+
+    res.json({ ok: true, persisted: true, doc: payload });
+  } catch (error) {
+    console.error('[DOCS SAVE] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to save documentation.' });
+  }
+});
+
+app.post('/api/docs/reset', async (req, res) => {
+  try {
+    const { adminEmail } = req.body || {};
+    const authorized = await isAuthorizedAdminEmail(adminEmail);
+    if (!authorized) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Unauthorized: Admin @scot.lk account required to reset documentation.',
+      });
+    }
+
+    if (hasFirebaseAdmin()) {
+      const db = getFirestore();
+      await db.collection(SITE_DOCS_COLLECTION).doc(USER_MANUAL_DOC_ID).delete();
+    } else if (process.env.NODE_ENV !== 'test') {
+      return res.status(503).json({
+        ok: false,
+        error: 'Database service unavailable: FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the server.',
+      });
+    }
+
+    res.json({ ok: true, persisted: true, reset: true });
+  } catch (error) {
+    console.error('[DOCS RESET] Error:', error);
+    res.status(500).json({ ok: false, error: 'Failed to reset documentation.' });
+  }
+});
+
 // ─── Day-Before 13:00 PM Equipment Booking Reminder Cron ─────────────────────
 // Triggered daily at 13:00 Sri Lanka Time (07:30 UTC) by GitHub Actions cron.
 // Sends a reminder email to ishan.madhuranga@scot.lk & disitha@scot.lk for all

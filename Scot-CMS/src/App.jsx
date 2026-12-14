@@ -19,6 +19,8 @@ import AdminPanel        from './pages/AdminPanel';
 import AdminLoginPage    from './pages/AdminLoginPage';
 import CalendarPage      from './pages/CalendarPage';
 import GanttChartPage    from './pages/GanttChartPage';
+import DocPage           from './pages/DocPage';
+import DocEditorPage     from './pages/DocEditorPage';
 
 const Layout = ({ children }) => {
   const currentYear = new Date().getFullYear();
@@ -69,6 +71,28 @@ const AdminRoute = () => {
   );
 };
 
+const AdminDocEditRoute = () => {
+  const { isAdmin, loading } = useAuth();
+  const [isSessionAuth, setIsSessionAuth] = React.useState(
+    () => sessionStorage.getItem('scot_admin_auth') === 'true'
+  );
+
+  if (loading && !isSessionAuth) {
+    return (
+      <WelcomeSplash
+        subtitle="Verifying administrator session…"
+        indeterminate
+      />
+    );
+  }
+
+  if (!isAdmin && !isSessionAuth) {
+    return <AdminLoginPage onLoginSuccess={() => setIsSessionAuth(true)} />;
+  }
+
+  return <DocEditorPage />;
+};
+
 const App = () => (
   <AuthProvider>
     <WelcomeOverlay />
@@ -92,6 +116,7 @@ const App = () => (
       <Routes>
         {/* Public */}
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/doc" element={<DocPage />} />
 
         {/* Protected by Google Auth */}
         <Route path="/" element={
@@ -127,6 +152,7 @@ const App = () => (
 
         {/* Custom Admin Auth */}
         <Route path="/admin" element={<AdminRoute />} />
+        <Route path="/doc/edit" element={<AdminDocEditRoute />} />
 
         {/* Fallback */}
         <Route path="*" element={<Navigate to="/" replace />} />

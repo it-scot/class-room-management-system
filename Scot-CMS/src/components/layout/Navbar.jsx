@@ -12,6 +12,7 @@ import {
   Bars3Icon,
   XMarkIcon,
   ClockIcon,
+  BookOpenIcon,
 } from '@heroicons/react/24/outline';
 import { signOutUser } from '../../services/authService';
 import { useAuth } from '../../store/AuthContext';
@@ -109,7 +110,16 @@ const Navbar = () => {
           </div>
 
           {/* User area */}
-          <div className="flex items-center gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <Link
+              to="/doc"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-primary-500/10 hover:bg-primary-500/20 border border-primary-500/25 text-xs font-bold text-primary-300 hover:text-primary-200 transition-all duration-300 shrink-0"
+              title="Open Interactive User Guide (/doc)"
+            >
+              <BookOpenIcon className="w-4 h-4 shrink-0" />
+              <span>Guide</span>
+            </Link>
+
             {showSignOut && (
               <div className="flex items-center gap-2 sm:gap-3 pl-2 sm:pl-4 border-l border-white/10">
                 {user ? (
@@ -166,6 +176,7 @@ const Navbar = () => {
           {links.map(l => (
             <NavLink key={l.to} {...l} onClick={() => setMobileOpen(false)} />
           ))}
+          <NavLink to="/doc" label="User Guide" icon={BookOpenIcon} onClick={() => setMobileOpen(false)} />
           {showSignOut && (
             <div className="pt-4 mt-2 border-t border-white/10">
               <button

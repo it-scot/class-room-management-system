@@ -681,5 +681,45 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
       expect(sendMailMock.mock.calls[0][0].to).toContain('disitha@scot.lk');
       expect(sendMailMock.mock.calls[0][0].subject).toContain('13:00 Reminder');
     });
+
+    it('GET/POST /api/docs, /api/docs/save, /api/docs/reset enforce admin auth, validate HTML, and save/reset cleanly', async () => {
+      const initial = await request(app).get('/api/docs');
+      expect(initial.status).toBe(200);
+      expect(initial.body.ok).toBe(true);
+
+      const nonAdminSave = await request(app)
+        .post('/api/docs/save')
+        .send({ title: 'Test', html: '<h2>Hack</h2>', adminEmail: 'student@scot.lk' });
+      expect(nonAdminSave.status).toBe(403);
+
+      const emptySave = await request(app)
+        .post('/api/docs/save')
+        .send({ title: 'Test', html: '   ', adminEmail: 'disitha@scot.lk' });
+      expect(emptySave.status).toBe(400);
+
+      const okSave = await request(app)
+        .post('/api/docs/save')
+        .send({
+          title: 'Custom SCOT Guide',
+          html: '<section id="intro"><h2>Custom Intro</h2><p>Updated live</p></section>',
+          adminEmail: 'disitha@scot.lk',
+        });
+      expect(okSave.status).toBe(200);
+      expect(okSave.body.ok).toBe(true);
+      expect(okSave.body.doc.title).toBe('Custom SCOT Guide');
+      expect(okSave.body.doc.html).toContain('Custom Intro');
+
+      const nonAdminReset = await request(app)
+        .post('/api/docs/reset')
+        .send({ adminEmail: 'student@scot.lk' });
+      expect(nonAdminReset.status).toBe(403);
+
+      const okReset = await request(app)
+        .post('/api/docs/reset')
+        .send({ adminEmail: 'disitha@scot.lk' });
+      expect(okReset.status).toBe(200);
+      expect(okReset.body.ok).toBe(true);
+      expect(okReset.body.reset).toBe(true);
+    });
   });
 });

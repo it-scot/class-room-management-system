@@ -2,7 +2,7 @@
 // Google-only sign-in with @scot.lk domain enforcement.
 
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { signInWithGoogle } from '../services/authService';
 import { useAuth } from '../store/AuthContext';
 import Spinner from '../components/common/Spinner';
@@ -104,6 +104,16 @@ const LoginPage = () => {
           <p className="text-center text-xs text-slate-600 mt-6">
             Access is restricted to <span className="text-slate-400">@scot.lk</span> accounts only.
           </p>
+
+          <div className="mt-4 pt-4 border-t border-white/10 text-center">
+            <Link
+              to="/doc"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-300 hover:text-primary-200 transition-colors"
+            >
+              <span>📖 View Interactive User Manual</span>
+              <span aria-hidden="true">&rarr;</span>
+            </Link>
+          </div>
         </div>
       </div>
     </div>
