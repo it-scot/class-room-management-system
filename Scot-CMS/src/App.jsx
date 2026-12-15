@@ -9,6 +9,7 @@ import { AuthProvider, useAuth } from './store/AuthContext';
 import ProtectedRoute   from './components/layout/ProtectedRoute';
 import Navbar           from './components/layout/Navbar';
 import WelcomeSplash, { WelcomeOverlay } from './components/common/WelcomeSplash';
+import SnowfallOverlay from './components/dashboard/SnowfallOverlay';
 
 import LoginPage         from './pages/LoginPage';
 import DashboardPage     from './pages/DashboardPage';
@@ -95,6 +96,7 @@ const AdminDocEditRoute = () => {
 
 const App = () => (
   <AuthProvider>
+    <SnowfallOverlay />
     <WelcomeOverlay />
     <BrowserRouter>
       <Toaster

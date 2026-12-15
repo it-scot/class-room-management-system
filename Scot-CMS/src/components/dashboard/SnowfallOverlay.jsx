@@ -1,5 +1,5 @@
 // src/components/dashboard/SnowfallOverlay.jsx
-// Lightweight, theme-matched Christmas snowfall overlay rendered ONLY on the Dashboard page.
+// Lightweight, theme-matched Christmas snowfall overlay rendered across the website.
 
 import React from 'react';
 
@@ -34,7 +34,7 @@ const SNOWFLAKES = [
 
 const SnowfallOverlay = () => (
   <div
-    className="pointer-events-none fixed inset-0 z-10 overflow-hidden select-none"
+    className="pointer-events-none fixed inset-0 z-30 overflow-hidden select-none"
     aria-hidden="true"
   >
     {SNOWFLAKES.map((flake) => (
