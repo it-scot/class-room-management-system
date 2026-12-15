@@ -18,6 +18,7 @@ import EmptyState from '../components/common/EmptyState';
 import Modal from '../components/common/Modal';
 import DayViewModal from '../components/dashboard/DayViewModal';
 import DailyResourceView from '../components/dashboard/DailyResourceView';
+import SnowfallOverlay from '../components/dashboard/SnowfallOverlay';
 import {
   CalendarDaysIcon,
   ClockIcon,
@@ -168,7 +169,9 @@ const DashboardPage = () => {
   const statsLoading = loading;
 
   return (
-    <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8 animate-fade-in">
+    <>
+      <SnowfallOverlay />
+      <div className="relative z-20 max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8 animate-fade-in">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -313,6 +316,7 @@ const DashboardPage = () => {
         />
       )}
     </div>
+    </>
   );
 };
 
