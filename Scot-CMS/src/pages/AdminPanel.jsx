@@ -34,7 +34,10 @@ import {
   downloadEquipmentExcelReport,
   downloadRoomExcelReport,
 } from '../utils/excelExport';
-import { downloadComprehensiveKPIReportPDF } from '../utils/pdfExport';
+import {
+  downloadComprehensiveKPIReportPDF,
+  downloadEquipmentBookingsPDF,
+} from '../utils/pdfExport';
 import {
   buildStaffKPIReport,
   formatLeadTime,
@@ -63,6 +66,7 @@ import {
   CubeIcon,
   PencilSquareIcon,
   DocumentChartBarIcon,
+  DocumentArrowDownIcon,
   ExclamationTriangleIcon,
   ClockIcon,
   BuildingOffice2Icon,
@@ -236,6 +240,25 @@ const AdminPanel = () => {
     if (filteredEquipment.length === 0) return toast.error('No equipment bookings to export.');
     downloadEquipmentExcelReport(filteredEquipment, dateFrom, dateTo);
     toast.success('Equipment Bookings Excel report downloaded!');
+  };
+
+  const handleDownloadEquipmentPDF = () => {
+    if (filteredEquipment.length === 0) return toast.error('No equipment bookings to export.');
+    try {
+      const { fileName, totalPages } = downloadEquipmentBookingsPDF(filteredEquipment, {
+        dateFrom,
+        dateTo,
+        statusFilter: filter,
+        searchQuery: search,
+        generatedBy: user?.email || 'Admin',
+      });
+      toast.success(
+        `Equipment Bookings PDF downloaded (${totalPages} page${totalPages === 1 ? '' : 's'}): ${fileName}`
+      );
+    } catch (err) {
+      console.error('[Equipment PDF Export]', err);
+      toast.error('Could not generate Equipment Bookings PDF. Please try again.');
+    }
   };
 
   const executeStatusUpdate = async () => {
@@ -609,6 +632,16 @@ const AdminPanel = () => {
               >
                 <DocumentChartBarIcon className="w-4 h-4" />
                 KPI PDF Report
+              </button>
+              <button
+                id="download-equipment-pdf-btn"
+                type="button"
+                onClick={handleDownloadEquipmentPDF}
+                className="btn-secondary btn-sm flex items-center gap-1.5 border-rose-500/35 text-rose-300 hover:bg-rose-500/15"
+                title="Download organized Equipment Bookings PDF report (grouped by date, no booking IDs)"
+              >
+                <DocumentArrowDownIcon className="w-4 h-4" />
+                Download Equipment PDF
               </button>
               <button
                 id="download-equipment-excel-btn"

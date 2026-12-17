@@ -784,3 +784,461 @@ export const downloadComprehensiveKPIReportPDF = (
   }
   return { doc, fileName, totalPages };
 };
+
+const styleBookingStatusCell = (data, colIdx) => {
+  if (data.section !== 'body' || data.column.index !== colIdx) return;
+  const val = String(data.cell.raw || '').trim().toLowerCase();
+  data.cell.styles.fontStyle = 'bold';
+  data.cell.styles.halign = 'center';
+  if (val === 'approved') {
+    data.cell.styles.fillColor = [220, 252, 231]; // green-100
+    data.cell.styles.textColor = [22, 101, 52];   // green-800
+  } else if (val === 'pending') {
+    data.cell.styles.fillColor = [254, 243, 199]; // amber-100
+    data.cell.styles.textColor = [146, 64, 14];   // amber-800
+  } else if (val === 'rejected') {
+    data.cell.styles.fillColor = [254, 226, 226]; // red-100
+    data.cell.styles.textColor = [153, 27, 27];   // red-800
+  } else if (val === 'cancelled') {
+    data.cell.styles.fillColor = [241, 245, 249]; // slate-100
+    data.cell.styles.textColor = [71, 85, 105];   // slate-600
+  }
+};
+
+/**
+ * Generates and downloads a clean, organized Equipment Bookings PDF report (A4 Landscape).
+ * - Grouped chronologically by Date (and ordered by Start Time within each day)
+ * - No internal Booking IDs shown — clean, user-friendly layout for staff & management
+ * - Includes summary stat cards, color-coded status badges, and Equipment & Department breakdown tables
+ */
+export const downloadEquipmentBookingsPDF = (
+  bookings,
+  {
+    dateFrom = '',
+    dateTo = '',
+    statusFilter = 'All',
+    searchQuery = '',
+    generatedBy = 'Admin',
+    saveFile = true,
+  } = {}
+) => {
+  const sortedBookings = [...(bookings || [])].sort((a, b) => {
+    const dComp = String(a.date || '').localeCompare(String(b.date || ''));
+    if (dComp !== 0) return dComp;
+    return String(a.startTime || '').localeCompare(String(b.startTime || ''));
+  });
+
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();  // 297mm
+  const pageHeight = doc.internal.pageSize.getHeight(); // 210mm
+  const marginX = 12;
+  const usableWidth = pageWidth - marginX * 2; // 273mm
+
+  // Aggregate summary metrics
+  let totalUnits = 0;
+  let approvedCount = 0;
+  let pendingCount = 0;
+  let cancelledOrRejectedCount = 0;
+  const itemTotals = {};
+  const deptTotals = {};
+
+  sortedBookings.forEach((b) => {
+    const status = String(b.status || '').trim();
+    if (status === BOOKING_STATUS.APPROVED) approvedCount += 1;
+    else if (status === BOOKING_STATUS.PENDING) pendingCount += 1;
+    else if (status === BOOKING_STATUS.REJECTED || status === BOOKING_STATUS.CANCELLED) {
+      cancelledOrRejectedCount += 1;
+    }
+
+    const itemsArr = Array.isArray(b.items) ? b.items : [];
+    const bookingUnits = itemsArr.length
+      ? itemsArr.reduce((sum, i) => sum + Number(i.quantity || 1), 0)
+      : 1;
+    totalUnits += bookingUnits;
+
+    const dept = (b.department || '').trim() || 'General / Unspecified';
+    if (!deptTotals[dept]) deptTotals[dept] = { bookings: 0, units: 0 };
+    deptTotals[dept].bookings += 1;
+    deptTotals[dept].units += bookingUnits;
+
+    if (itemsArr.length) {
+      itemsArr.forEach((item) => {
+        const name = item.name || 'Equipment';
+        if (!itemTotals[name]) itemTotals[name] = { bookings: 0, units: 0 };
+        itemTotals[name].bookings += 1;
+        itemTotals[name].units += Number(item.quantity || 1);
+      });
+    } else if (b.itemsSummary) {
+      const name = b.itemsSummary;
+      if (!itemTotals[name]) itemTotals[name] = { bookings: 0, units: 0 };
+      itemTotals[name].bookings += 1;
+      itemTotals[name].units += 1;
+    }
+  });
+
+  // ── 1. HEADER BANNER ──────────────────────────────────────────────────────
+  doc.setFillColor(15, 23, 42); // slate-900
+  doc.rect(0, 0, pageWidth, 29, 'F');
+  doc.setFillColor(79, 70, 229); // indigo-600 accent bar
+  doc.rect(0, 29, pageWidth, 1.6, 'F');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15.5);
+  doc.text(pdfSafe(`${APP_NAME} - Equipment Bookings Report`), marginX, 11.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(148, 163, 184);
+  doc.text('Organized Equipment Reservation Schedule & Campus Usage Summary', marginX, 17.5);
+
+  const filterNote = [
+    `Period: ${formatPeriodLabel(dateFrom, dateTo)}`,
+    statusFilter && statusFilter !== 'All' ? `Status: ${statusFilter}` : 'Status: All',
+    searchQuery?.trim() ? `Search: "${searchQuery.trim()}"` : null,
+    `Generated: ${format(new Date(), 'dd MMM yyyy, hh:mm a')}`,
+    `By: ${generatedBy}`,
+  ]
+    .filter(Boolean)
+    .join('   |   ');
+
+  doc.setFontSize(8);
+  doc.setTextColor(203, 213, 225);
+  doc.text(pdfSafe(filterNote), marginX, 24.5);
+
+  // Top-right badge pill
+  const pillW = 46;
+  const pillX = pageWidth - marginX - pillW;
+  doc.setFillColor(79, 70, 229);
+  doc.roundedRect(pillX, 5.5, pillW, 17, 2.5, 2.5, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text(`${sortedBookings.length} Booking${sortedBookings.length === 1 ? '' : 's'}`, pillX + pillW / 2, 13, {
+    align: 'center',
+  });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(224, 231, 255);
+  doc.text(`${totalUnits} Total Unit${totalUnits === 1 ? '' : 's'}`, pillX + pillW / 2, 18.8, {
+    align: 'center',
+  });
+
+  // ── 2. SUMMARY STAT CARDS ─────────────────────────────────────────────────
+  const cardY = 34.5;
+  const cardH = 14.5;
+  const cardGap = 4;
+  const cardW = (usableWidth - cardGap * 3) / 4;
+  const statCards = [
+    {
+      label: 'TOTAL BOOKINGS',
+      value: String(sortedBookings.length),
+      sub: `${Object.keys(itemTotals).length} equipment type${Object.keys(itemTotals).length === 1 ? '' : 's'}`,
+      accent: [79, 70, 229],
+    },
+    {
+      label: 'TOTAL UNITS RESERVED',
+      value: String(totalUnits),
+      sub: `Across ${Object.keys(deptTotals).length} department${Object.keys(deptTotals).length === 1 ? '' : 's'}`,
+      accent: [14, 165, 233],
+    },
+    {
+      label: 'APPROVED / ACTIVE',
+      value: String(approvedCount),
+      sub: pendingCount > 0 ? `${pendingCount} pending review` : 'All active approved',
+      accent: [16, 185, 129],
+    },
+    {
+      label: 'CANCELLED / REJECTED',
+      value: String(cancelledOrRejectedCount),
+      sub: cancelledOrRejectedCount === 0 ? 'Zero cancellations' : 'Excluded from active load',
+      accent: [239, 68, 68],
+    },
+  ];
+
+  statCards.forEach((c, idx) => {
+    const x = marginX + idx * (cardW + cardGap);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(x, cardY, cardW, cardH, 2, 2, 'FD');
+
+    doc.setFillColor(...c.accent);
+    doc.roundedRect(x, cardY, 2.2, cardH, 1, 1, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(c.label, x + 5, cardY + 4.8);
+
+    doc.setFontSize(12);
+    doc.setTextColor(15, 23, 42);
+    doc.text(c.value, x + 5, cardY + 10.2);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(pdfSafe(c.sub), x + cardW - 3.5, cardY + 10.2, { align: 'right' });
+  });
+
+  if (sortedBookings.length === 0) {
+    doc.setTextColor(71, 85, 105);
+    doc.setFontSize(12);
+    doc.text('No equipment bookings match the selected filters.', marginX, 64);
+  } else {
+    // ── 3. ORGANIZED EQUIPMENT BOOKINGS SCHEDULE (GROUPED BY DATE) ──────────
+    let curY = drawSectionTitle(
+      doc,
+      56.5,
+      1,
+      'Equipment Bookings Schedule',
+      'Grouped chronologically by date & time (no internal IDs)'
+    );
+
+    const groupedByDate = new Map();
+    sortedBookings.forEach((b) => {
+      const dateKey = b.date || 'Unspecified Date';
+      if (!groupedByDate.has(dateKey)) groupedByDate.set(dateKey, []);
+      groupedByDate.get(dateKey).push(b);
+    });
+
+    const tableBody = [];
+    let rowNum = 0;
+
+    for (const [dateKey, dayList] of groupedByDate.entries()) {
+      const dayUnits = dayList.reduce((acc, b) => {
+        const arr = Array.isArray(b.items) ? b.items : [];
+        return acc + (arr.length ? arr.reduce((s, i) => s + Number(i.quantity || 1), 0) : 1);
+      }, 0);
+
+      const prettyDate =
+        dateKey && dateKey !== 'Unspecified Date'
+          ? formatDate(dateKey, 'EEEE, dd MMM yyyy')
+          : 'Unspecified Date';
+
+      tableBody.push([
+        {
+          content: pdfSafe(
+            `${prettyDate}   (${dayList.length} booking${dayList.length === 1 ? '' : 's'} | ${dayUnits} unit${dayUnits === 1 ? '' : 's'})`
+          ),
+          colSpan: 8,
+          styles: {
+            fillColor: [224, 231, 255], // indigo-100
+            textColor: [30, 27, 75],    // indigo-950
+            fontStyle: 'bold',
+            fontSize: 8.5,
+            cellPadding: { top: 2.3, bottom: 2.3, left: 3, right: 3 },
+          },
+        },
+      ]);
+
+      dayList.forEach((b) => {
+        rowNum += 1;
+        const itemsStr = Array.isArray(b.items) && b.items.length
+          ? b.items.map((i) => `${i.name} (x${i.quantity || 1})`).join(', ')
+          : b.itemsSummary || '-';
+
+        const bookFor =
+          b.bookedFor ||
+          (Array.isArray(b.bookForEmails) && b.bookForEmails.length ? b.bookForEmails.join(', ') : '') ||
+          b.userName ||
+          b.userEmail ||
+          '-';
+        const peopleLines = [`For: ${bookFor}`];
+        if (b.userName && !String(bookFor).toLowerCase().includes(String(b.userEmail || '').toLowerCase())) {
+          peopleLines.push(`By: ${b.userName}`);
+        }
+        if (b.supervisorEmail) {
+          peopleLines.push(`Sup: ${b.supervisorEmail}`);
+        }
+
+        const notesParts = [];
+        if (b.reason) notesParts.push(b.reason);
+        if (b.specialRequirement) notesParts.push(`Note: ${b.specialRequirement}`);
+        if (b.duplicateEquipmentNote) notesParts.push(`Extra Qty Note: ${b.duplicateEquipmentNote}`);
+        if (b.skippedAvailableRoomsReason) notesParts.push(`Venue Note: ${b.skippedAvailableRoomsReason}`);
+        if (b.adminReason) notesParts.push(`Admin: ${b.adminReason}`);
+
+        tableBody.push([
+          String(rowNum),
+          pdfSafe(`${b.startTime || '--:--'} - ${b.endTime || '--:--'}`),
+          pdfSafe(itemsStr),
+          pdfSafe(b.location || '-'),
+          pdfSafe(b.department || '-'),
+          pdfSafe(peopleLines.join('\n')),
+          pdfSafe(notesParts.join('\n') || '-'),
+          pdfSafe(b.status || '-'),
+        ]);
+      });
+    }
+
+    autoTable(doc, {
+      startY: curY,
+      margin: { left: marginX, right: marginX, bottom: 15 },
+      head: [[
+        '#',
+        'Time',
+        'Equipment & Qty',
+        'Venue / Location',
+        'Department',
+        'Booked For & Supervisor',
+        'Reason & Notes',
+        'Status',
+      ]],
+      body: tableBody,
+      theme: 'grid',
+      headStyles: {
+        fillColor: [79, 70, 229],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 8.2,
+        cellPadding: 2.4,
+        halign: 'left',
+      },
+      styles: {
+        fontSize: 7.8,
+        cellPadding: 2.2,
+        valign: 'top',
+        textColor: [30, 41, 59],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+        overflow: 'linebreak',
+      },
+      columnStyles: {
+        0: { cellWidth: 9, halign: 'center', fontStyle: 'bold' },
+        1: { cellWidth: 25, fontStyle: 'bold' },
+        2: { cellWidth: 50, fontStyle: 'bold' },
+        3: { cellWidth: 36 },
+        4: { cellWidth: 34 },
+        5: { cellWidth: 48 },
+        6: { cellWidth: 49 },
+        7: { cellWidth: 22, halign: 'center', valign: 'middle' },
+      },
+      didParseCell: (data) => styleBookingStatusCell(data, 7),
+    });
+
+    // ── 4. EQUIPMENT & DEPARTMENT USAGE BREAKDOWN ───────────────────────────
+    const itemEntries = Object.entries(itemTotals).sort((a, b) => b[1].units - a[1].units);
+    const deptEntries = Object.entries(deptTotals).sort((a, b) => b[1].bookings - a[1].bookings);
+
+    if (itemEntries.length > 0 || deptEntries.length > 0) {
+      let nextY = (doc.lastAutoTable?.finalY || curY) + 10;
+      nextY = drawSectionTitle(
+        doc,
+        nextY,
+        2,
+        'Equipment & Department Usage Summary',
+        'Totals across all filtered reservations'
+      );
+
+      const halfW = (usableWidth - 6) / 2;
+      const startSummaryY = nextY;
+      const pageBeforeLeft = doc.internal.getNumberOfPages();
+
+      if (itemEntries.length > 0) {
+        autoTable(doc, {
+          startY: startSummaryY,
+          margin: { left: marginX, right: pageWidth - marginX - halfW, bottom: 15 },
+          head: [['Equipment Item', 'Bookings', 'Total Units']],
+          body: itemEntries.map(([name, info]) => [
+            pdfSafe(name),
+            String(info.bookings),
+            String(info.units),
+          ]),
+          theme: 'striped',
+          headStyles: {
+            fillColor: [51, 65, 85],
+            textColor: [255, 255, 255],
+            fontStyle: 'bold',
+            fontSize: 8,
+            cellPadding: 2.2,
+          },
+          styles: {
+            fontSize: 7.8,
+            cellPadding: 2,
+            textColor: [30, 41, 59],
+            lineColor: [226, 232, 240],
+            lineWidth: 0.2,
+          },
+          columnStyles: {
+            0: { fontStyle: 'bold' },
+            1: { cellWidth: 24, halign: 'center' },
+            2: { cellWidth: 26, halign: 'center', fontStyle: 'bold' },
+          },
+        });
+      }
+
+      if (deptEntries.length > 0) {
+        const rightStartX = marginX + halfW + 6;
+        const leftBrokePage = doc.internal.getNumberOfPages() > pageBeforeLeft;
+
+        autoTable(doc, {
+          startY: leftBrokePage ? (doc.lastAutoTable?.finalY || 20) + 8 : startSummaryY,
+          margin: {
+            left: leftBrokePage ? marginX : rightStartX,
+            right: marginX,
+            bottom: 15,
+          },
+          head: [['Department', 'Bookings', 'Total Units']],
+          body: deptEntries.map(([dept, info]) => [
+            pdfSafe(dept),
+            String(info.bookings),
+            String(info.units),
+          ]),
+          theme: 'striped',
+          headStyles: {
+            fillColor: [51, 65, 85],
+            textColor: [255, 255, 255],
+            fontStyle: 'bold',
+            fontSize: 8,
+            cellPadding: 2.2,
+          },
+          styles: {
+            fontSize: 7.8,
+            cellPadding: 2,
+            textColor: [30, 41, 59],
+            lineColor: [226, 232, 240],
+            lineWidth: 0.2,
+          },
+          columnStyles: {
+            0: { fontStyle: 'bold' },
+            1: { cellWidth: 24, halign: 'center' },
+            2: { cellWidth: 26, halign: 'center', fontStyle: 'bold' },
+          },
+        });
+      }
+    }
+  }
+
+  // ── 5. CONSISTENT FOOTER ON EVERY PAGE ────────────────────────────────────
+  const totalPages = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p += 1) {
+    doc.setPage(p);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.line(marginX, pageHeight - 10.5, pageWidth - marginX, pageHeight - 10.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      pdfSafe(`${APP_NAME} - Equipment Bookings Report`),
+      marginX,
+      pageHeight - 6
+    );
+    doc.text(`Page ${p} of ${totalPages}`, pageWidth - marginX, pageHeight - 6, {
+      align: 'right',
+    });
+  }
+
+  const rangeSlug =
+    dateFrom || dateTo
+      ? `${dateFrom || 'start'}_to_${dateTo || 'end'}`
+      : format(new Date(), 'yyyy-MM-dd');
+  const fileName = `SCOT_Equipment_Bookings_Report_${rangeSlug}.pdf`;
+
+  if (saveFile) {
+    doc.save(fileName);
+  }
+  return { doc, fileName, totalPages };
+};

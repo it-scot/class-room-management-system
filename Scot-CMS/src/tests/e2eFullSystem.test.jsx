@@ -33,6 +33,7 @@ const {
   mockSendEquipmentStatusUpdateEmail,
   mockDownloadDailyPDF,
   mockDownloadKPIPDF,
+  mockDownloadEquipmentPDF,
   mockDownloadRoomExcel,
   mockDownloadEquipmentExcel,
   mockToast,
@@ -69,6 +70,7 @@ const {
   mockSendEquipmentStatusUpdateEmail: vi.fn(),
   mockDownloadDailyPDF: vi.fn(),
   mockDownloadKPIPDF: vi.fn(() => ({ fileName: 'SCOT_Staff_KPI.pdf', totalPages: 2 })),
+  mockDownloadEquipmentPDF: vi.fn(() => ({ fileName: 'SCOT_Equipment_Bookings_Report.pdf', totalPages: 1 })),
   mockDownloadRoomExcel: vi.fn(),
   mockDownloadEquipmentExcel: vi.fn(),
   mockToast: Object.assign(vi.fn(), {
@@ -203,6 +205,7 @@ vi.mock('../services/sheetsService', () => ({
 vi.mock('../utils/pdfExport', () => ({
   downloadDailyBookingsPDF: (...args) => mockDownloadDailyPDF(...args),
   downloadComprehensiveKPIReportPDF: (...args) => mockDownloadKPIPDF(...args),
+  downloadEquipmentBookingsPDF: (...args) => mockDownloadEquipmentPDF(...args),
 }));
 
 vi.mock('../utils/excelExport', () => ({
@@ -762,9 +765,12 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
       expect(mockSendStatusUpdateEmail).toHaveBeenCalledTimes(1);
     });
 
-    // TAB 2: Equipment Bookings — Displays Location-Only Reason & downloads Equipment Excel
+    // TAB 2: Equipment Bookings — Displays Location-Only Reason & downloads Equipment Excel + PDF
     fireEvent.click(screen.getByRole('button', { name: /Equipment Bookings/i }));
     expect(screen.getAllByText(/Library tables required for shoot/i).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Download Equipment PDF/i }));
+    expect(mockDownloadEquipmentPDF).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: /Download Equipment Excel/i }));
     expect(mockDownloadEquipmentExcel).toHaveBeenCalledTimes(1);
