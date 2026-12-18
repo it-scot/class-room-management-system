@@ -94,6 +94,8 @@ const normalizeEquipmentDoc = (id, d = {}) => {
       (Array.isArray(d.bookForEmails) ? d.bookForEmails.join(', ') : '') ||
       d.userEmail ||
       '',
+    userName: d.userName || d.userEmail || '',
+    supervisorEmail: d.supervisorEmail || '',
     reason: d.reason || '',
     specialRequirement: d.specialRequirement || '',
     duplicateEquipmentNote: d.duplicateEquipmentNote || '',
@@ -139,6 +141,30 @@ export const fetchDateArchiveFromFirestore = async (dateStr) => {
     }
 
     return { bookings, equipmentBookings, readyIds };
+  } catch {
+    return null;
+  }
+};
+
+export const fetchAllGeneratorBookingsFromFirestore = async () => {
+  if (!isFirebaseConfigured || !db) return null;
+  try {
+    await ensureSilentAuth();
+    const snap = await getDocs(collection(db, 'equipment_bookings'));
+    return snap.docs
+      .map((d) => normalizeEquipmentDoc(d.id, d.data()))
+      .filter((b) => {
+        if (!isActiveBooking(b)) return false;
+        const hasGenItem =
+          Array.isArray(b.items) &&
+          b.items.some((it) => {
+            const id = String(it?.id || '').trim().toLowerCase();
+            const name = String(it?.name || '').trim().toLowerCase();
+            return id === 'generator' || name.includes('generator');
+          });
+        return hasGenItem || String(b.itemsSummary || '').toLowerCase().includes('generator');
+      })
+      .sort(sortByDateTime);
   } catch {
     return null;
   }

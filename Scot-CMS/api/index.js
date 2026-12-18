@@ -2415,14 +2415,17 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
 
     // 3. Wake all supporting staff phones via high-priority FCM background push (works when app is closed / screen locked)
     const eqPushItems = booking.items.map((i) => `${i.name} (x${i.quantity || 1})`).join(', ');
+    const isGenPushBooking = booking.items.some((i) => isGeneratorItem(i));
     await sendStaffPushNotification({
-      title: `🔧 New Equipment Request: ${eqPushItems}`,
-      body: `${booking.location || 'SCOT Campus'} · ${booking.date} (${booking.startTime}–${booking.endTime})`,
+      title: isGenPushBooking
+        ? `⚡ New Generator Booking`
+        : `🔧 New Equipment Request: ${eqPushItems}`,
+      body: `${booking.location || (isGenPushBooking ? 'Building 1' : 'SCOT Campus')} · ${booking.date} (${booking.startTime}–${booking.endTime})${booking.reason ? ` · ${booking.reason}` : ''}`,
       data: {
-        type: 'equipment',
+        type: isGenPushBooking ? 'generator' : 'equipment',
         bookingId: booking.id,
         date: booking.date,
-        tab: 'equipment',
+        tab: isGenPushBooking ? 'generator' : 'equipment',
       },
       urgent: true,
     }).catch(() => {});

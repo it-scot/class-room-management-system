@@ -41,6 +41,7 @@ import {
   recordStaffAcknowledgement,
   triggerOverdueWarning,
   fetchDateArchiveFromFirestore,
+  fetchAllGeneratorBookingsFromFirestore,
   getLiveWindowStartDate,
 } from './src/services/scheduleService';
 import { isFirebaseConfigured } from './src/services/firebase';
@@ -58,6 +59,7 @@ import {
 import GanttScreen from './src/screens/GanttScreen';
 import TableScreen from './src/screens/TableScreen';
 import EquipmentScreen from './src/screens/EquipmentScreen';
+import GeneratorScreen, { isGeneratorBookingItem } from './src/screens/GeneratorScreen';
 import HandoverKeyTag from './src/components/HandoverKeyTag';
 import AutoReadTracker from './src/components/AutoReadTracker';
 import {
@@ -189,7 +191,10 @@ function ScotMobileApp() {
   );
   const [reconnectSeq, setReconnectSeq] = useState(0);
 
-  const [activeTab, setActiveTab] = useState('rooms'); // 'rooms' | 'timeline' | 'equipment'
+  const [activeTab, setActiveTab] = useState('rooms'); // 'rooms' | 'timeline' | 'equipment' | 'generator'
+  const [recentLiveGenIds, setRecentLiveGenIds] = useState([]);
+  const [loadingGenHistory, setLoadingGenHistory] = useState(false);
+  const loadedGenHistoryRef = useRef(false);
   const [selectedDate, setSelectedDate] = useState(getTodayStr);
   const [now, setNow] = useState(() => new Date());
 
@@ -391,7 +396,12 @@ function ScotMobileApp() {
       if (data?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(data.date))) {
         setSelectedDate(String(data.date));
       }
-      if (data?.tab === 'rooms' || data?.tab === 'equipment' || data?.tab === 'timeline') {
+      if (
+        data?.tab === 'rooms' ||
+        data?.tab === 'equipment' ||
+        data?.tab === 'timeline' ||
+        data?.tab === 'generator'
+      ) {
         setActiveTab(data.tab);
       }
     });
@@ -781,6 +791,14 @@ function ScotMobileApp() {
       knownRoomsMapRef.current = nextMap;
     };
 
+    const markFreshGenerator = (id) => {
+      if (!id) return;
+      setRecentLiveGenIds((prev) => (prev.includes(id) ? prev : [id, ...prev]));
+      setTimeout(() => {
+        setRecentLiveGenIds((prev) => prev.filter((x) => x !== id));
+      }, 90000);
+    };
+
     const handleEqFallbackDiff = (nextEq) => {
       const prevMap = knownEqMapRef.current;
       const nextMap = new Map(nextEq.map((e) => [e.id, e]));
@@ -788,15 +806,20 @@ function ScotMobileApp() {
         nextEq
           .filter((e) => !prevMap.has(e.id))
           .forEach((e) => {
+            const isGen = isGeneratorBookingItem(e);
+            if (isGen) markFreshGenerator(e.id);
             recordAlert(
-              'New Equipment Request',
-              `${e.itemsSummary || 'Equipment'} · ${e.location || 'Campus'}`,
+              isGen ? '⚡ New Generator Booking' : 'New Equipment Request',
+              isGen
+                ? `${e.location || 'Building 1'} · ${e.date} (${formatTimeRange12h(e.startTime, e.endTime)})`
+                : `${e.itemsSummary || 'Equipment'} · ${e.location || 'Campus'}`,
               {
                 targetDate: e.date,
-                targetTab: 'equipment',
+                targetTab: isGen ? 'generator' : 'equipment',
                 booking: e,
                 bookingType: 'equipment',
                 category: 'equipment',
+                urgent: isGen,
               }
             );
           });
@@ -860,27 +883,32 @@ function ScotMobileApp() {
         }
       },
       onEquipmentEvent: ({ type, booking: e }) => {
+        const isGen = isGeneratorBookingItem(e);
         if (type === 'added') {
+          if (isGen) markFreshGenerator(e.id);
           recordAlert(
-            'New Equipment Request',
-            `${e.itemsSummary || 'Equipment'} · ${e.location || 'Campus'}`,
+            isGen ? '⚡ New Generator Booking' : 'New Equipment Request',
+            isGen
+              ? `${e.location || 'Building 1'} · ${e.date} (${formatTimeRange12h(e.startTime, e.endTime)})`
+              : `${e.itemsSummary || 'Equipment'} · ${e.location || 'Campus'}`,
             {
               targetDate: e.date,
-              targetTab: 'equipment',
+              targetTab: isGen ? 'generator' : 'equipment',
               booking: e,
               bookingType: 'equipment',
               category: 'equipment',
+              urgent: isGen,
             }
           );
         } else if (type === 'issued') {
           setReadyEqIds((prev) => (prev.includes(e.id) ? prev : [...prev, e.id]));
         } else if (type === 'cancelled') {
           recordAlert(
-            'Equipment Request Cancelled',
+            isGen ? '⚡ Generator Booking Cancelled' : 'Equipment Request Cancelled',
             `${e.itemsSummary || 'Equipment'} (${e.date})`,
             {
               targetDate: e.date,
-              targetTab: 'equipment',
+              targetTab: isGen ? 'generator' : 'equipment',
               booking: e,
               bookingType: 'equipment',
               category: 'equipment',
@@ -1356,6 +1384,40 @@ function ScotMobileApp() {
     [alertFeed]
   );
 
+  const pendingUpcomingGenCount = useMemo(
+    () =>
+      equipmentBookings.filter(
+        (b) =>
+          isGeneratorBookingItem(b) &&
+          b.date >= todayStr &&
+          !b.issued &&
+          !readyEqIds.includes(b.id)
+      ).length,
+    [equipmentBookings, todayStr, readyEqIds]
+  );
+
+  const handleLoadAllGeneratorHistory = async () => {
+    if (loadedGenHistoryRef.current || loadingGenHistory || connectionMode !== 'firestore') return;
+    loadedGenHistoryRef.current = true;
+    setLoadingGenHistory(true);
+    try {
+      const allGens = await fetchAllGeneratorBookingsFromFirestore();
+      if (Array.isArray(allGens) && allGens.length > 0) {
+        setEquipmentBookings((prev) => {
+          const byId = new Map(prev.map((item) => [item.id, item]));
+          allGens.forEach((g) => {
+            if (!byId.has(g.id)) byId.set(g.id, g);
+          });
+          return Array.from(byId.values()).sort((a, b) =>
+            `${a.date || ''} ${a.startTime || ''}`.localeCompare(`${b.date || ''} ${b.startTime || ''}`)
+          );
+        });
+      }
+    } finally {
+      setLoadingGenHistory(false);
+    }
+  };
+
   const shiftDate = (delta) => {
     setSelectedDate(format(addDays(parseISO(selectedDate), delta), 'yyyy-MM-dd'));
   };
@@ -1788,6 +1850,9 @@ function ScotMobileApp() {
           </View>
         )}
 
+        {/* Quick Day Picker & Room At-a-Glance (hidden on dedicated Generator tab for focused view) */}
+        {activeTab !== 'generator' && (
+          <>
         {/* Quick Day Picker */}
         <View style={styles.dayCard}>
           <View style={styles.quickDaysRow}>
@@ -1885,6 +1950,8 @@ function ScotMobileApp() {
             </View>
           )}
         </View>
+          </>
+        )}
 
         {/* Active Screen */}
         {activeTab === 'rooms' && (
@@ -1936,9 +2003,29 @@ function ScotMobileApp() {
             onMarkIssued={handleMarkEquipmentIssued}
           />
         )}
+
+        {activeTab === 'generator' && (
+          <GeneratorScreen
+            equipmentBookings={equipmentBookings}
+            todayStr={todayStr}
+            now={now}
+            isLiveConnected={isLiveConnected}
+            readyEqIds={readyEqIds}
+            acknowledgedMap={acknowledgedMap}
+            issuingIds={issuingIds}
+            recentLiveIds={recentLiveGenIds}
+            scrollTick={scrollTick}
+            scrollViewport={scrollViewport}
+            onMarkRead={handleMarkBookingRead}
+            onAutoRead={handleAutoMarkBookingRead}
+            onMarkIssued={handleMarkEquipmentIssued}
+            onLoadAllHistory={handleLoadAllGeneratorHistory}
+            loadingHistory={loadingGenHistory}
+          />
+        )}
       </ScrollView>
 
-      {/* Plain-English 3-Tab Bottom Navigation */}
+      {/* Plain-English 4-Tab Bottom Navigation */}
       <View style={styles.tabBar}>
         {[
           {
@@ -1947,14 +2034,31 @@ function ScotMobileApp() {
             icon: 'business-outline',
             activeIcon: 'business',
             count: dueRoomReminders.length,
+            activeColor: '#a5b4fc',
           },
-          { id: 'timeline', label: 'Timeline', icon: 'bar-chart-outline', activeIcon: 'bar-chart', count: 0 },
+          {
+            id: 'timeline',
+            label: 'Timeline',
+            icon: 'bar-chart-outline',
+            activeIcon: 'bar-chart',
+            count: 0,
+            activeColor: '#a5b4fc',
+          },
           {
             id: 'equipment',
             label: 'Equipment',
             icon: 'construct-outline',
             activeIcon: 'construct',
             count: dueEquipmentReminders.length,
+            activeColor: '#67e8f9',
+          },
+          {
+            id: 'generator',
+            label: 'Generator',
+            icon: 'flash-outline',
+            activeIcon: 'flash',
+            count: pendingUpcomingGenCount,
+            activeColor: '#fbbf24',
           },
         ].map((tab) => {
           const active = activeTab === tab.id;
@@ -1968,16 +2072,29 @@ function ScotMobileApp() {
               <View style={{ position: 'relative' }}>
                 <Ionicons
                   name={active ? tab.activeIcon : tab.icon}
-                  size={22}
-                  color={active ? '#a5b4fc' : COLORS.textMuted}
+                  size={21}
+                  color={active ? tab.activeColor : COLORS.textMuted}
                 />
                 {tab.count > 0 && (
-                  <View style={styles.tabDot}>
-                    <Text style={styles.tabDotText}>{tab.count}</Text>
+                  <View
+                    style={[
+                      styles.tabDot,
+                      tab.id === 'generator' && { backgroundColor: '#d97706' },
+                    ]}
+                  >
+                    <Text style={styles.tabDotText}>{tab.count > 9 ? '9+' : tab.count}</Text>
                   </View>
                 )}
               </View>
-              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{tab.label}</Text>
+              <Text
+                style={[
+                  styles.tabLabel,
+                  active && styles.tabLabelActive,
+                  active && tab.id === 'generator' && { color: '#fde68a' },
+                ]}
+              >
+                {tab.label}
+              </Text>
             </TouchableOpacity>
           );
         })}
