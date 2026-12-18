@@ -2120,12 +2120,12 @@ app.post('/api/equipment-bookings/new', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Missing required equipment booking fields' });
     }
 
-    // Validate 3-day advance rule
+    // Validate 5-day advance rule (e.g. 18 Dec -> earliest 23 Dec)
     const slNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
-    const minDate = new Date(Date.UTC(slNow.getUTCFullYear(), slNow.getUTCMonth(), slNow.getUTCDate() + 3));
+    const minDate = new Date(Date.UTC(slNow.getUTCFullYear(), slNow.getUTCMonth(), slNow.getUTCDate() + 5));
     const minDateStr = minDate.toISOString().slice(0, 10);
     if (booking.date < minDateStr) {
-      return res.status(400).json({ ok: false, error: 'Equipment must be booked at least 3 days in advance.' });
+      return res.status(400).json({ ok: false, error: 'Equipment must be booked at least 5 days in advance.' });
     }
 
     // Helper: ONLY Monitor, Projector, and Extension Cord enforce room/time-slot overlap checks

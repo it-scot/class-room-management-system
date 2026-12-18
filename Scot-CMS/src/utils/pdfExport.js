@@ -817,6 +817,8 @@ export const downloadEquipmentBookingsPDF = (
     dateFrom = '',
     dateTo = '',
     statusFilter = 'All',
+    typeFilter = '',
+    isGeneratorOnly = false,
     searchQuery = '',
     generatedBy = 'Admin',
     saveFile = true,
@@ -885,15 +887,26 @@ export const downloadEquipmentBookingsPDF = (
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15.5);
-  doc.text(pdfSafe(`${APP_NAME} - Equipment Bookings Report`), marginX, 11.5);
+  doc.text(
+    pdfSafe(`${APP_NAME} - ${isGeneratorOnly ? 'Generator Bookings Report' : 'Equipment Bookings Report'}`),
+    marginX,
+    11.5
+  );
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(148, 163, 184);
-  doc.text('Organized Equipment Reservation Schedule & Campus Usage Summary', marginX, 17.5);
+  doc.text(
+    isGeneratorOnly
+      ? 'Dedicated Campus Generator Reservation Schedule & Usage Summary'
+      : 'Organized Equipment Reservation Schedule & Campus Usage Summary',
+    marginX,
+    17.5
+  );
 
   const filterNote = [
     `Period: ${formatPeriodLabel(dateFrom, dateTo)}`,
+    typeFilter ? `Type: ${typeFilter}` : null,
     statusFilter && statusFilter !== 'All' ? `Status: ${statusFilter}` : 'Status: All',
     searchQuery?.trim() ? `Search: "${searchQuery.trim()}"` : null,
     `Generated: ${format(new Date(), 'dd MMM yyyy, hh:mm a')}`,
@@ -943,15 +956,15 @@ export const downloadEquipmentBookingsPDF = (
       accent: [14, 165, 233],
     },
     {
-      label: 'APPROVED / ACTIVE',
+      label: 'CONFIRMED / ACTIVE',
       value: String(approvedCount),
-      sub: pendingCount > 0 ? `${pendingCount} pending review` : 'All active approved',
+      sub: pendingCount > 0 ? `${pendingCount} legacy pending` : 'First-come, first-served',
       accent: [16, 185, 129],
     },
     {
-      label: 'CANCELLED / REJECTED',
+      label: 'CANCELLED',
       value: String(cancelledOrRejectedCount),
-      sub: cancelledOrRejectedCount === 0 ? 'Zero cancellations' : 'Excluded from active load',
+      sub: cancelledOrRejectedCount === 0 ? 'Zero cancellations' : 'Released from schedule',
       accent: [239, 68, 68],
     },
   ];
@@ -1235,7 +1248,7 @@ export const downloadEquipmentBookingsPDF = (
     dateFrom || dateTo
       ? `${dateFrom || 'start'}_to_${dateTo || 'end'}`
       : format(new Date(), 'yyyy-MM-dd');
-  const fileName = `SCOT_Equipment_Bookings_Report_${rangeSlug}.pdf`;
+  const fileName = `${isGeneratorOnly ? 'SCOT_Generator_Bookings_Report' : 'SCOT_Equipment_Bookings_Report'}_${rangeSlug}.pdf`;
 
   if (saveFile) {
     doc.save(fileName);

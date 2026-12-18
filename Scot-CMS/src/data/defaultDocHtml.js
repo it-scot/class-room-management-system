@@ -67,7 +67,7 @@ export const DEFAULT_DOC_HTML = `
         <tr><td><strong>Authorized Accounts</strong></td><td>Only official <code>@scot.lk</code> Google Workspace accounts can sign in.</td></tr>
         <tr><td><strong>Room Booking Buffer</strong></td><td>Book today or any future date. Same-day bookings require at least a <strong>1-hour advance buffer</strong>.</td></tr>
         <tr><td><strong>No Equipment in Room Notes</strong></td><td>Never request equipment inside the Book Room <em>Special Requirement</em> box — always use <strong>Book Equipment</strong>.</td></tr>
-        <tr><td><strong>Equipment 3-Day Rule</strong></td><td>All equipment requests must be made at least <strong>3 days in advance</strong>.</td></tr>
+        <tr><td><strong>Equipment 5-Day Rule</strong></td><td>All equipment requests must be made at least <strong>5 days in advance</strong> (e.g. booking on 18 Dec &rarr; earliest 23 Dec).</td></tr>
         <tr><td><strong>Amber (Room-Checked)</strong></td><td><strong>Monitor, Projector, Extension Cord</strong> check room bookings, time-slot overlaps, and suggest available equipped classrooms.</td></tr>
         <tr><td><strong>Teal (Portable / Direct)</strong></td><td><strong>Camera (Qty 2), Tripod (Qty 2), PA / Sound System (Qty 1), Portable Whiteboard (Qty 1)</strong> have zero overlap interference — only daily total quantity applies.</td></tr>
       </tbody>
@@ -236,14 +236,14 @@ export const DEFAULT_DOC_HTML = `
 
 <section id="book-equipment" class="doc-section">
   <h2>6. How to Book Equipment (3-Step Smart Wizard)</h2>
-  <p>Open <strong>Book Equipment</strong> to reserve hardware at least <strong>3 days in advance</strong>. First select your <strong>Booking Date</strong> at the top so live remaining stock updates on every item card.</p>
+  <p>Open <strong>Book Equipment</strong> to reserve hardware at least <strong>5 days in advance</strong>. First select your <strong>Booking Date</strong> at the top so live remaining stock updates on every item card.</p>
 
   <figure class="doc-figure">
     <div class="doc-img-shell">
       <img src="/docs-images/10-book-eq-step0-catalog.png" alt="Book Equipment Step 1 Color-Coded Catalog" />
       <span class="doc-zoom-hint">Click image to zoom HD</span>
     </div>
-    <figcaption>Figure 10: Book Equipment Step 1 — 3-Day Date Picker, Amber vs Teal Color Tiers &amp; Live Room Sync</figcaption>
+    <figcaption>Figure 10: Book Equipment Step 1 — 5-Day Date Picker, Amber vs Teal Color Tiers &amp; Live Room Sync</figcaption>
     <div class="doc-callouts">
       <div class="doc-callout-pill pill-amber"><span class="pin">1</span> <strong>Amber Cards (Room-Checked):</strong> Monitor, Projector, Extension Cord — checks room schedules, time overlaps &amp; equipped rooms.</div>
       <div class="doc-callout-pill pill-teal"><span class="pin">2</span> <strong>Teal Cards (Portable / Direct):</strong> Camera (2), Tripod (2), PA / Sound System (1), Portable Whiteboard (1) — zero overlap interference.</div>
@@ -254,7 +254,7 @@ export const DEFAULT_DOC_HTML = `
 
   <h3>How the Smart Equipment Logic Works</h3>
   <div class="doc-flow">
-    <div class="doc-flow-top">Step 1: Pick Booking Date (&ge; 3 Days Advance) &amp; Select Equipment</div>
+    <div class="doc-flow-top">Step 1: Pick Booking Date (&ge; 5 Days Advance) &amp; Select Equipment</div>
     <div class="doc-flow-arrow">&darr;</div>
     <div class="doc-flow-cols">
       <div class="doc-flow-box flow-amber">
@@ -433,7 +433,7 @@ export const DEFAULT_DOC_HTML = `
     </details>
     <details>
       <summary>Why can't I book equipment for tomorrow?</summary>
-      <p>Equipment bookings require at least <strong>3 days advance notice</strong>. Click the <strong>Earliest</strong> button next to the date input on Step 1 to select the first eligible date.</p>
+      <p>Equipment bookings require at least <strong>5 days advance notice</strong> (for example, on 18 Dec the earliest bookable date is 23 Dec). Click the <strong>Earliest</strong> button next to the date input on Step 1 to select the first eligible date.</p>
     </details>
     <details>
       <summary>Will booking a PA / Sound System, Camera, Tripod, or Portable Whiteboard conflict with my booked classroom?</summary>

@@ -202,25 +202,25 @@ describe('SCOT Facility Management System — Backend API Tests', () => {
   });
 
   describe('POST /api/equipment-bookings/new', () => {
-    it('should enforce 3-day advance booking rule for equipment', async () => {
-      const todayIso = new Date().toISOString().slice(0, 10);
+    it('should enforce 5-day advance booking rule for equipment (e.g. 18 Dec -> earliest 23 Dec)', async () => {
+      const fourDaysAhead = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
       const res = await request(app)
         .post('/api/equipment-bookings/new')
         .send({
           id: 'eq_1',
           userEmail: 'user@scot.lk',
           items: [{ id: 'generator', name: 'Generator', quantity: 1 }],
-          date: todayIso,
+          date: fourDaysAhead,
           startTime: '09:00',
           endTime: '11:00',
         });
       expect(res.status).toBe(400);
-      expect(res.body.error).toContain('3 days');
+      expect(res.body.error).toContain('5 days');
     });
 
-    it('should accept equipment booking >= 3 days ahead and notify creator, Book For, Supervisor, dayananda@scot.lk, ishan.madhuranga@scot.lk, disitha@scot.lk, menura@scot.lk, and krishan@scot.lk', async () => {
+    it('should accept equipment booking >= 5 days ahead and notify creator, Book For, Supervisor, dayananda@scot.lk, ishan.madhuranga@scot.lk, disitha@scot.lk, menura@scot.lk, and krishan@scot.lk', async () => {
       sendMailMock.mockClear();
-      const future = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const future = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
       const res = await request(app)
         .post('/api/equipment-bookings/new')
         .send({

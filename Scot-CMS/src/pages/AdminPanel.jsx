@@ -1,6 +1,6 @@
 // src/pages/AdminPanel.jsx
-// Admin panel: manage Room Bookings & Equipment Bookings, approve/reject,
-// monitor live Supporting Staff KPIs, and download Executive PDF, Excel (.xlsx) & CSV reports.
+// Admin panel: monitor Room Bookings & Equipment Bookings (first-come, first-served),
+// filter Generator bookings, manage catalog & room tags, track Staff KPIs, and export PDF / Excel / CSV reports.
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { useBookings } from '../hooks/useBookings';
@@ -8,8 +8,6 @@ import { useAllEquipmentBookings } from '../hooks/useEquipmentBookings';
 import { useEquipmentCatalog } from '../hooks/useEquipmentCatalog';
 import { useRoomFacilities } from '../hooks/useRoomFacilities';
 import { useAuth } from '../store/AuthContext';
-import { updateBookingStatus } from '../services/bookingService';
-import { updateEquipmentBookingStatus } from '../services/equipmentBookingService';
 import {
   subscribeToStaffAcknowledgements,
   subscribeToRoomReadiness,
@@ -25,11 +23,6 @@ import {
 } from '../services/roomFacilitiesService';
 import { getEquipmentVisual } from '../components/booking/EquipmentIcons';
 import RoomFacilityTags, { RoomCapacityBadge } from '../components/booking/RoomFacilityTags';
-import {
-  sendStatusUpdateEmail,
-  sendEquipmentStatusUpdateEmail,
-} from '../services/emailService';
-import { updateSheetStatus } from '../services/sheetsService';
 import {
   downloadEquipmentExcelReport,
   downloadRoomExcelReport,
@@ -53,8 +46,6 @@ import { BOOKING_STATUS, BUILDINGS } from '../utils/constants';
 import { format, subDays, startOfMonth } from 'date-fns';
 import {
   FunnelIcon,
-  CheckCircleIcon,
-  XCircleIcon,
   MagnifyingGlassIcon,
   ShieldCheckIcon,
   ArrowDownTrayIcon,
@@ -72,11 +63,28 @@ import {
   BuildingOffice2Icon,
   TagIcon,
   ArrowPathIcon,
+  BoltIcon,
 } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 
-const STATUS_FILTERS = ['All', BOOKING_STATUS.PENDING, BOOKING_STATUS.APPROVED, BOOKING_STATUS.REJECTED, BOOKING_STATUS.CANCELLED];
+// First-come, first-served: only active/approved and cancelled filters needed (no Pending/Rejected clutter)
+const STATUS_FILTERS = ['All', BOOKING_STATUS.APPROVED, BOOKING_STATUS.CANCELLED];
 const EQUIPMENT_CATEGORIES = ['Power', 'AV Equipment', 'Media', 'Audio', 'Accessories', 'Classroom', 'General'];
+
+const isGeneratorBooking = (booking) => {
+  if (!booking) return false;
+  if (
+    Array.isArray(booking.items) &&
+    booking.items.some((it) => {
+      const id = String(it?.id || '').trim().toLowerCase();
+      const name = String(it?.name || '').trim().toLowerCase();
+      return id === 'generator' || name.includes('generator');
+    })
+  ) {
+    return true;
+  }
+  return String(booking.itemsSummary || '').toLowerCase().includes('generator');
+};
 
 const EMPTY_CATALOG_FORM = {
   id: '',
@@ -118,6 +126,7 @@ const AdminPanel = () => {
   const [roomReadinessMap, setRoomReadinessMap] = useState({});
   const [overdueWarningsMap, setOverdueWarningsMap] = useState({});
   const [filter, setFilter] = useState('All');
+  const [equipmentTypeFilter, setEquipmentTypeFilter] = useState('all'); // 'all' | 'generator' | 'other'
 
   // Real-time staff acknowledgement, room readiness, and overdue SLA warning listeners
   // Active across the Admin Panel so KPI PDF exports always contain up-to-the-second mobile data.
@@ -141,10 +150,6 @@ const AdminPanel = () => {
   const [catalogForm, setCatalogForm] = useState(EMPTY_CATALOG_FORM);
   const [catalogSaving, setCatalogSaving] = useState(false);
   const [catalogToDelete, setCatalogToDelete] = useState(null);
-
-  // Modal state
-  const [actionModal, setActionModal] = useState({ isOpen: false, bookingId: null, status: null, type: 'room' });
-  const [adminReason, setAdminReason] = useState('');
 
   // Filtered Room Bookings
   const filteredRooms = useMemo(() => {
@@ -170,9 +175,16 @@ const AdminPanel = () => {
     return list;
   }, [roomBookings, filter, search, dateFrom, dateTo]);
 
-  // Filtered Equipment Bookings
+  const generatorBookingCount = useMemo(
+    () => equipmentBookings.filter((b) => isGeneratorBooking(b)).length,
+    [equipmentBookings]
+  );
+
+  // Filtered Equipment Bookings (supports special Generator Bookings filter)
   const filteredEquipment = useMemo(() => {
     let list = equipmentBookings;
+    if (equipmentTypeFilter === 'generator') list = list.filter(isGeneratorBooking);
+    else if (equipmentTypeFilter === 'other') list = list.filter(b => !isGeneratorBooking(b));
     if (filter !== 'All') list = list.filter(b => b.status === filter);
     if (dateFrom) list = list.filter(b => b.date >= dateFrom);
     if (dateTo) list = list.filter(b => b.date <= dateTo);
@@ -191,7 +203,7 @@ const AdminPanel = () => {
       );
     }
     return list;
-  }, [equipmentBookings, filter, search, dateFrom, dateTo]);
+  }, [equipmentBookings, equipmentTypeFilter, filter, search, dateFrom, dateTo]);
 
   const handleDownloadCSV = () => {
     if (filteredRooms.length === 0) return toast.error('No room records to download');
@@ -245,57 +257,28 @@ const AdminPanel = () => {
   const handleDownloadEquipmentPDF = () => {
     if (filteredEquipment.length === 0) return toast.error('No equipment bookings to export.');
     try {
+      const typeLabel =
+        equipmentTypeFilter === 'generator'
+          ? 'Generator Bookings Only'
+          : equipmentTypeFilter === 'other'
+            ? 'Other Equipment (Excl. Generator)'
+            : '';
       const { fileName, totalPages } = downloadEquipmentBookingsPDF(filteredEquipment, {
         dateFrom,
         dateTo,
         statusFilter: filter,
+        typeFilter: typeLabel,
+        isGeneratorOnly: equipmentTypeFilter === 'generator',
         searchQuery: search,
         generatedBy: user?.email || 'Admin',
       });
       toast.success(
-        `Equipment Bookings PDF downloaded (${totalPages} page${totalPages === 1 ? '' : 's'}): ${fileName}`
+        `${equipmentTypeFilter === 'generator' ? 'Generator' : 'Equipment'} Bookings PDF downloaded (${totalPages} page${totalPages === 1 ? '' : 's'}): ${fileName}`
       );
     } catch (err) {
       console.error('[Equipment PDF Export]', err);
       toast.error('Could not generate Equipment Bookings PDF. Please try again.');
     }
-  };
-
-  const executeStatusUpdate = async () => {
-    const { bookingId, status, type } = actionModal;
-    if (!bookingId) return;
-
-    setUpdating(u => ({ ...u, [bookingId]: true }));
-    setActionModal({ isOpen: false, bookingId: null, status: null, type: 'room' });
-
-    try {
-      if (type === 'room') {
-        await updateBookingStatus(bookingId, status, adminReason);
-        const booking = roomBookings.find(b => b.id === bookingId);
-        if (booking) {
-          sendStatusUpdateEmail({ ...booking, status, adminReason }).catch(() => { });
-          updateSheetStatus(bookingId, status);
-        }
-      } else {
-        await updateEquipmentBookingStatus(bookingId, status, adminReason);
-        const booking = equipmentBookings.find(b => b.id === bookingId);
-        if (booking) {
-          sendEquipmentStatusUpdateEmail({ ...booking, status, adminReason }).catch(() => { });
-        }
-      }
-
-      toast.success(`Booking ${status.toLowerCase()} successfully.`);
-    } catch {
-      toast.error('Failed to update status. Please try again.');
-    } finally {
-      setUpdating(u => { const n = { ...u }; delete n[bookingId]; return n; });
-      setAdminReason('');
-    }
-  };
-
-  const confirmAction = (bookingId, status, type = 'room') => {
-    setActionModal({ isOpen: true, bookingId, status, type });
-    setAdminReason('');
   };
 
   // Equipment Catalog CRUD handlers
@@ -597,7 +580,7 @@ const AdminPanel = () => {
           </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-white">Admin Panel</h1>
-            <p className="text-slate-400 text-xs sm:text-sm">Manage classroom & equipment reservations and export reports.</p>
+            <p className="text-slate-400 text-xs sm:text-sm">First-come, first-served classroom &amp; equipment reservations, live catalog, and reports.</p>
           </div>
         </div>
 
@@ -867,22 +850,66 @@ const AdminPanel = () => {
                 )}
               </div>
             </div>
-            {/* Status filter */}
-            <div className="flex gap-2 overflow-x-auto pb-1 -mb-1 scrollbar-none">
-              {STATUS_FILTERS.map(f => (
-                <button
-                  key={f}
-                  id={`filter-${f.toLowerCase()}`}
-                  onClick={() => setFilter(f)}
-                  className={`btn btn-sm whitespace-nowrap transition-all ${filter === f
-                      ? 'bg-primary-600 text-white border-primary-500'
-                      : 'btn-secondary'
+            {/* Status & Special Generator filter bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-2 overflow-x-auto pb-1 -mb-1 scrollbar-none">
+                {STATUS_FILTERS.map(f => (
+                  <button
+                    key={f}
+                    id={`filter-${f.toLowerCase()}`}
+                    onClick={() => setFilter(f)}
+                    className={`btn btn-sm whitespace-nowrap transition-all ${filter === f
+                        ? 'bg-primary-600 text-white border-primary-500'
+                        : 'btn-secondary'
+                      }`}
+                  >
+                    <FunnelIcon className="w-3.5 h-3.5" />
+                    {f === BOOKING_STATUS.APPROVED ? 'Confirmed' : f}
+                  </button>
+                ))}
+              </div>
+
+              {activeTab === 'equipment' && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    id="filter-equipment-all"
+                    onClick={() => setEquipmentTypeFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border whitespace-nowrap ${
+                      equipmentTypeFilter === 'all'
+                        ? 'bg-indigo-600 text-white border-indigo-500 shadow'
+                        : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/10'
                     }`}
-                >
-                  <FunnelIcon className="w-3.5 h-3.5" />
-                  {f}
-                </button>
-              ))}
+                  >
+                    All Equipment ({equipmentBookings.length})
+                  </button>
+                  <button
+                    type="button"
+                    id="filter-generator-only"
+                    onClick={() => setEquipmentTypeFilter('generator')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border whitespace-nowrap inline-flex items-center gap-1.5 ${
+                      equipmentTypeFilter === 'generator'
+                        ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-lg shadow-amber-500/25'
+                        : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+                    }`}
+                  >
+                    <BoltIcon className="w-3.5 h-3.5" />
+                    Generator Bookings ({generatorBookingCount})
+                  </button>
+                  <button
+                    type="button"
+                    id="filter-other-equipment"
+                    onClick={() => setEquipmentTypeFilter('other')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border whitespace-nowrap ${
+                      equipmentTypeFilter === 'other'
+                        ? 'bg-teal-600 text-white border-teal-500 shadow'
+                        : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/10'
+                    }`}
+                  >
+                    Other Equipment ({Math.max(0, equipmentBookings.length - generatorBookingCount)})
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1401,7 +1428,7 @@ const AdminPanel = () => {
               <table className="w-full text-left">
                 <thead>
                   <tr className="table-header">
-                    {['Book For / User', 'Room / Building', 'Date & Time', 'Seats', 'Status', 'Actions'].map(h => (
+                    {['Book For / User', 'Room / Building', 'Date & Time', 'Seats', 'Status'].map(h => (
                       <th key={h} className="table-cell py-3 text-xs">{h}</th>
                     ))}
                   </tr>
@@ -1438,32 +1465,6 @@ const AdminPanel = () => {
                       </td>
                       <td className="table-cell">{b.seats || '—'}</td>
                       <td className="table-cell"><Badge status={b.status} /></td>
-                      <td className="table-cell">
-                        <div className="flex gap-2">
-                          {b.status !== BOOKING_STATUS.APPROVED && (
-                            <button
-                              id={`approve-${b.id}`}
-                              onClick={() => confirmAction(b.id, BOOKING_STATUS.APPROVED, 'room')}
-                              disabled={updating[b.id]}
-                              className="btn-success btn-sm"
-                            >
-                              {updating[b.id] ? <Spinner size="sm" /> : <CheckCircleIcon className="w-4 h-4" />}
-                              Approve
-                            </button>
-                          )}
-                          {b.status !== BOOKING_STATUS.REJECTED && (
-                            <button
-                              id={`reject-${b.id}`}
-                              onClick={() => confirmAction(b.id, BOOKING_STATUS.REJECTED, 'room')}
-                              disabled={updating[b.id]}
-                              className="btn-danger btn-sm"
-                            >
-                              {updating[b.id] ? <Spinner size="sm" /> : <XCircleIcon className="w-4 h-4" />}
-                              Reject
-                            </button>
-                          )}
-                        </div>
-                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1488,18 +1489,6 @@ const AdminPanel = () => {
                   {b.specialRequirement && (
                     <p className="text-xs text-amber-400">Special Req: {b.specialRequirement}</p>
                   )}
-                  <div className="flex gap-2 pt-1">
-                    {b.status !== BOOKING_STATUS.APPROVED && (
-                      <button onClick={() => confirmAction(b.id, BOOKING_STATUS.APPROVED, 'room')} disabled={updating[b.id]} className="btn-success btn-sm flex-1">
-                        {updating[b.id] ? <Spinner size="sm" /> : '✓'} Approve
-                      </button>
-                    )}
-                    {b.status !== BOOKING_STATUS.REJECTED && (
-                      <button onClick={() => confirmAction(b.id, BOOKING_STATUS.REJECTED, 'room')} disabled={updating[b.id]} className="btn-danger btn-sm flex-1">
-                        {updating[b.id] ? <Spinner size="sm" /> : '✕'} Reject
-                      </button>
-                    )}
-                  </div>
                 </div>
               ))}
             </div>
@@ -1517,7 +1506,7 @@ const AdminPanel = () => {
               <table className="w-full text-left">
                 <thead>
                   <tr className="table-header">
-                    {['Book For / User', 'Equipment & Venue', 'Date & Time', 'Department', 'Status', 'Actions'].map(h => (
+                    {['Book For / User', 'Equipment & Venue', 'Date & Time', 'Department', 'Status'].map(h => (
                       <th key={h} className="table-cell py-3 text-xs">{h}</th>
                     ))}
                   </tr>
@@ -1533,11 +1522,21 @@ const AdminPanel = () => {
                       </td>
                       <td className="table-cell">
                         <div className="flex flex-wrap gap-1 mb-1">
-                          {(b.items || []).map((it, idx) => (
-                            <span key={idx} className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-500/20 text-primary-200 border border-primary-500/30">
-                              {it.name} ×{it.quantity || 1}
-                            </span>
-                          ))}
+                          {(b.items || []).map((it, idx) => {
+                            const isGen = String(it?.id || '').toLowerCase() === 'generator' || String(it?.name || '').toLowerCase().includes('generator');
+                            return (
+                              <span
+                                key={idx}
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                  isGen
+                                    ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                                    : 'bg-primary-500/20 text-primary-200 border-primary-500/30'
+                                }`}
+                              >
+                                {isGen ? '⚡ ' : ''}{it.name} ×{it.quantity || 1}
+                              </span>
+                            );
+                          })}
                         </div>
                         <p className="text-xs text-slate-400">Venue: {b.location || '—'} · {b.reason}</p>
                         {b.duplicateEquipmentNote && (
@@ -1556,30 +1555,6 @@ const AdminPanel = () => {
                       </td>
                       <td className="table-cell text-xs">{b.department || '—'}</td>
                       <td className="table-cell"><Badge status={b.status} /></td>
-                      <td className="table-cell">
-                        <div className="flex gap-2">
-                          {b.status !== BOOKING_STATUS.APPROVED && (
-                            <button
-                              onClick={() => confirmAction(b.id, BOOKING_STATUS.APPROVED, 'equipment')}
-                              disabled={updating[b.id]}
-                              className="btn-success btn-sm"
-                            >
-                              {updating[b.id] ? <Spinner size="sm" /> : <CheckCircleIcon className="w-4 h-4" />}
-                              Approve
-                            </button>
-                          )}
-                          {b.status !== BOOKING_STATUS.REJECTED && (
-                            <button
-                              onClick={() => confirmAction(b.id, BOOKING_STATUS.REJECTED, 'equipment')}
-                              disabled={updating[b.id]}
-                              className="btn-danger btn-sm"
-                            >
-                              {updating[b.id] ? <Spinner size="sm" /> : <XCircleIcon className="w-4 h-4" />}
-                              Reject
-                            </button>
-                          )}
-                        </div>
-                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1591,27 +1566,17 @@ const AdminPanel = () => {
               {filteredEquipment.map(b => (
                 <div key={b.id} className="p-4 space-y-2">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="font-semibold text-white text-sm">{b.itemsSummary}</p>
+                    <p className="font-semibold text-white text-sm">
+                      {isGeneratorBooking(b) ? '⚡ ' : ''}{b.itemsSummary}
+                    </p>
                     <Badge status={b.status} />
                   </div>
-                  <p className="text-xs text-slate-400">{b.location} · {b.department}</p>
+                  <p className="text-xs text-slate-400">{b.location}{b.department ? ` · ${b.department}` : ''}</p>
                   <p className="text-xs text-emerald-300">Book For: {b.bookedFor || b.userEmail}</p>
                   <p className="text-xs text-slate-400">{formatDate(b.date)} · {b.startTime}–{b.endTime}</p>
                   {b.skippedAvailableRoomsReason && (
                     <p className="text-xs text-sky-300">Location-Only Reason: {b.skippedAvailableRoomsReason}</p>
                   )}
-                  <div className="flex gap-2 pt-1">
-                    {b.status !== BOOKING_STATUS.APPROVED && (
-                      <button onClick={() => confirmAction(b.id, BOOKING_STATUS.APPROVED, 'equipment')} disabled={updating[b.id]} className="btn-success btn-sm flex-1">
-                        ✓ Approve
-                      </button>
-                    )}
-                    {b.status !== BOOKING_STATUS.REJECTED && (
-                      <button onClick={() => confirmAction(b.id, BOOKING_STATUS.REJECTED, 'equipment')} disabled={updating[b.id]} className="btn-danger btn-sm flex-1">
-                        ✕ Reject
-                      </button>
-                    )}
-                  </div>
                 </div>
               ))}
             </div>
@@ -1619,40 +1584,6 @@ const AdminPanel = () => {
         )
       )}
 
-      <Modal
-        isOpen={actionModal.isOpen}
-        onClose={() => setActionModal({ isOpen: false, bookingId: null, status: null, type: 'room' })}
-        title={`Confirm ${actionModal.status}`}
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-slate-300">
-            Are you sure you want to <strong className={actionModal.status === BOOKING_STATUS.APPROVED ? 'text-emerald-400' : 'text-red-400'}>{actionModal.status?.toLowerCase()}</strong> this booking?
-          </p>
-          <div>
-            <label className="block text-xs font-semibold text-slate-400 mb-1">Reason (Optional)</label>
-            <textarea
-              className="input w-full min-h-[100px]"
-              placeholder="Provide a reason for the user..."
-              value={adminReason}
-              onChange={e => setAdminReason(e.target.value)}
-            />
-          </div>
-          <div className="flex gap-3 pt-2">
-            <button
-              onClick={() => setActionModal({ isOpen: false, bookingId: null, status: null, type: 'room' })}
-              className="btn-secondary flex-1"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={executeStatusUpdate}
-              className={`${actionModal.status === BOOKING_STATUS.APPROVED ? 'btn-success' : 'btn-danger'} flex-1`}
-            >
-              Confirm
-            </button>
-          </div>
-        </div>
-      </Modal>
       {/* Add / Edit Equipment Catalog Modal */}
       <Modal
         isOpen={catalogModalOpen}

@@ -62,7 +62,7 @@ vi.mock('../hooks/useRoomFacilities', () => ({
 // Mock Firestore booking services
 vi.mock('../services/bookingService', () => ({
   subscribeToAllBookings: vi.fn((cb) => {
-    const eqTestDate = format(addDays(new Date(), 3), 'yyyy-MM-dd');
+    const eqTestDate = format(addDays(new Date(), 5), 'yyyy-MM-dd');
     cb([
       {
         id: 'b1',
@@ -127,7 +127,7 @@ vi.mock('../services/bookingService', () => ({
   }),
 }));
 
-const minEqDateTestStr = format(addDays(new Date(), 3), 'yyyy-MM-dd');
+const minEqDateTestStr = format(addDays(new Date(), 5), 'yyyy-MM-dd');
 
 vi.mock('../hooks/useEquipmentBookings', () => ({
   useAllEquipmentBookings: () => ({
@@ -480,7 +480,7 @@ describe('End-to-End Requirement Verification', () => {
     fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
     expect(screen.getByText(/Please select a booking date/i)).toBeInTheDocument();
 
-    // Now select a valid date (>= 3 days ahead) and proceed to Step 1
+    // Now select a valid date (>= 5 days ahead) and proceed to Step 1
     fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: minEqDateTestStr } });
     fireEvent.click(screen.getByRole('button', { name: /Continue →/i }));
 

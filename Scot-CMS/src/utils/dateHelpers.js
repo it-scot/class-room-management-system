@@ -105,14 +105,15 @@ export const isBeforeMinBookingDate = (dateStr) => {
 };
 
 /**
- * Return the minimum allowed equipment booking date (today + 3 days).
+ * Return the minimum allowed equipment booking date (today + 5 days).
+ * Example: if today is 18 Dec, earliest allowed date is 23 Dec.
  */
 export const getMinEquipmentBookingDate = () => {
-  return startOfDay(addDays(new Date(), 3));
+  return startOfDay(addDays(new Date(), 5));
 };
 
 /**
- * Check if a date string is before the minimum allowed equipment booking date (3-day advance rule).
+ * Check if a date string is before the minimum allowed equipment booking date (5-day advance rule).
  */
 export const isBeforeMinEquipmentBookingDate = (dateStr) => {
   if (!dateStr) return false;

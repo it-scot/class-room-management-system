@@ -161,7 +161,7 @@ export const validateEquipmentBooking = ({
   if (!date) {
     errors.date = 'Please select a date.';
   } else if (isBeforeMinEquipmentBookingDate(date)) {
-    errors.date = 'Equipment must be booked at least 3 days in advance.';
+    errors.date = 'Equipment must be booked at least 5 days in advance.';
   }
 
   if (!startTime) {

@@ -664,7 +664,7 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
       </MemoryRouter>
     );
 
-    // Step 0: Pick date (>= 3 days ahead) and Generator only
+    // Step 0: Pick date (>= 5 days ahead) and Generator only
     fireEvent.change(screen.getByLabelText(/Booking Date/i), { target: { value: futureEqDateStr } });
     const genCards = screen.getAllByText('Generator');
     fireEvent.click(genCards[genCards.length - 1]);
@@ -739,38 +739,61 @@ describe('SCOT Facility Management System — Full End-to-End Screen, Tab, Popup
     });
   });
 
-  // ── 7. ADMIN PANEL (ALL 4 TABS + MODALS + CATALOG CRUD + EXPORTS) ─────────
-  it('AdminPanel executes Room Reject modal, Equipment tab + Excel, Catalog Add/Stock/Delete CRUD, and Staff KPI PDF export', async () => {
+  // ── 7. ADMIN PANEL (FIRST-COME FIRST-SERVED, GENERATOR FILTER, CATALOG CRUD & EXPORTS) ─
+  it('AdminPanel removes Reject/Pending clutter, filters Generator bookings specially, exports PDF & Excel, manages Catalog CRUD, and exports Staff KPI PDF', async () => {
+    mockEquipmentBookings.current.push({
+      id: 'eq_gen_1',
+      userId: 'other_uid_2',
+      userEmail: 'kasun@scot.lk',
+      userName: 'Kasun Perera',
+      items: [{ id: 'generator', name: 'Generator', quantity: 1 }],
+      itemsSummary: 'Generator (x1)',
+      totalQuantity: 1,
+      date: futureEqDateStr,
+      startTime: '09:00',
+      endTime: '12:00',
+      location: 'Building 1',
+      department: '',
+      reason: 'Exam Backup Power',
+      bookedFor: 'kasun@scot.lk',
+      supervisorEmail: 'sheran@scot.lk',
+      status: 'Approved',
+    });
+
     render(
       <MemoryRouter>
         <AdminPanel />
       </MemoryRouter>
     );
 
-    // TAB 1: Room Bookings — Export Excel & Reject booking via Confirm Modal
+    // TAB 1: Room Bookings — First-come, first-served (no Reject/Approve buttons or Pending/Rejected filters)
+    expect(document.getElementById('reject-rm1')).toBeNull();
+    expect(document.getElementById('filter-rejected')).toBeNull();
+    expect(document.getElementById('filter-pending')).toBeNull();
+
     fireEvent.click(screen.getByRole('button', { name: /Download Excel/i }));
     expect(mockDownloadRoomExcel).toHaveBeenCalledTimes(1);
 
-    const rejectBtn = document.getElementById('reject-rm1');
-    fireEvent.click(rejectBtn);
-    const rejectModal = screen.getByRole('dialog');
-    expect(within(rejectModal).getByText(/Confirm Rejected/i)).toBeInTheDocument();
-    fireEvent.change(within(rejectModal).getByPlaceholderText(/Provide a reason/i), {
-      target: { value: 'Room maintenance scheduled' },
-    });
-    fireEvent.click(within(rejectModal).getByRole('button', { name: 'Confirm' }));
-
-    await waitFor(() => {
-      expect(mockUpdateBookingStatus).toHaveBeenCalledWith('rm1', 'Rejected', 'Room maintenance scheduled');
-      expect(mockSendStatusUpdateEmail).toHaveBeenCalledTimes(1);
-    });
-
-    // TAB 2: Equipment Bookings — Displays Location-Only Reason & downloads Equipment Excel + PDF
+    // TAB 2: Equipment Bookings — Special Generator Bookings filter + PDF & Excel export
     fireEvent.click(screen.getByRole('button', { name: /Equipment Bookings/i }));
     expect(screen.getAllByText(/Library tables required for shoot/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Exam Backup Power/i).length).toBeGreaterThan(0);
+
+    // Filter to Generator Bookings Only
+    fireEvent.click(document.getElementById('filter-generator-only'));
+    expect(screen.getAllByText(/Exam Backup Power/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Library tables required for shoot/i)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Download Equipment PDF/i }));
     expect(mockDownloadEquipmentPDF).toHaveBeenCalledTimes(1);
+    expect(mockDownloadEquipmentPDF.mock.calls[0][0]).toHaveLength(1);
+    expect(mockDownloadEquipmentPDF.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ isGeneratorOnly: true, typeFilter: 'Generator Bookings Only' })
+    );
+
+    // Switch back to All Equipment and test Excel export
+    fireEvent.click(document.getElementById('filter-equipment-all'));
+    expect(screen.getAllByText(/Library tables required for shoot/i).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('button', { name: /Download Equipment Excel/i }));
     expect(mockDownloadEquipmentExcel).toHaveBeenCalledTimes(1);

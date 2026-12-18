@@ -62,13 +62,13 @@ describe('Date & Booking Validators', () => {
     expect(result.errors.seats).toContain('Max capacity is 12');
   });
 
-  it('enforces 3-day advance rule on equipment bookings', () => {
-    const inTwoDays = format(addDays(new Date(), 2), 'yyyy-MM-dd');
-    const inThreeDays = format(addDays(new Date(), 3), 'yyyy-MM-dd');
+  it('enforces 5-day advance rule on equipment bookings (e.g. 18 Dec -> earliest 23 Dec)', () => {
+    const inFourDays = format(addDays(new Date(), 4), 'yyyy-MM-dd');
+    const inFiveDays = format(addDays(new Date(), 5), 'yyyy-MM-dd');
 
     const failRes = validateEquipmentBooking({
       items: [{ id: 'generator', name: 'Generator', quantity: 1 }],
-      date: inTwoDays,
+      date: inFourDays,
       startTime: '09:00',
       endTime: '11:00',
       department: 'Admin Department',
@@ -78,11 +78,11 @@ describe('Date & Booking Validators', () => {
       supervisorEmail: 'duminda@scot.lk',
     });
     expect(failRes.valid).toBe(false);
-    expect(failRes.errors.date).toContain('3 days');
+    expect(failRes.errors.date).toContain('5 days');
 
     const passRes = validateEquipmentBooking({
       items: [{ id: 'generator', name: 'Generator', quantity: 1 }],
-      date: inThreeDays,
+      date: inFiveDays,
       startTime: '09:00',
       endTime: '11:00',
       department: 'Admin Department',
@@ -95,7 +95,7 @@ describe('Date & Booking Validators', () => {
   });
 
   it('detects built-in room equipment overlaps and requires a justification reason', () => {
-    const inThreeDays = format(addDays(new Date(), 3), 'yyyy-MM-dd');
+    const inFiveDays = format(addDays(new Date(), 5), 'yyyy-MM-dd');
 
     // Classroom 101 has Monitor 1 with HDMI, Projector 1, and Power Extension Cable
     const overlapsC101 = findRoomEquipmentOverlaps('Building 1 - Classroom 101', [
@@ -122,7 +122,7 @@ describe('Date & Booking Validators', () => {
     // Validation fails without justification when booking Projector in Classroom 101
     const missingReason = validateEquipmentBooking({
       items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
-      date: inThreeDays,
+      date: inFiveDays,
       startTime: '09:00',
       endTime: '11:00',
       department: 'Admin Department',
@@ -139,7 +139,7 @@ describe('Date & Booking Validators', () => {
     // Validation passes once justification is provided
     const withReason = validateEquipmentBooking({
       items: [{ id: 'projector', name: 'Projector', quantity: 1 }],
-      date: inThreeDays,
+      date: inFiveDays,
       startTime: '09:00',
       endTime: '11:00',
       department: 'Admin Department',

@@ -254,7 +254,7 @@ const DocPage = () => {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search guide (e.g. projector, KPI, cancel, 3 days)…"
+              placeholder="Search guide (e.g. projector, KPI, cancel, 5 days)…"
               aria-label="Search documentation"
               className={`w-full pl-10 pr-9 py-2 rounded-xl text-sm border outline-none transition-all ${
                 lightMode

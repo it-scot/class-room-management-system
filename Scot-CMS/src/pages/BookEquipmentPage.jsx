@@ -1,5 +1,5 @@
 // src/pages/BookEquipmentPage.jsx
-// Equipment Booking Portal: 3-day advance constraint, item catalog with quantities,
+// Equipment Booking Portal: 5-day advance constraint, item catalog with quantities,
 // real-time equipment booking summary, and clean equipment bookings list.
 
 import React, { useState, useMemo } from 'react';
@@ -432,7 +432,7 @@ const BookEquipmentPage = () => {
     if (!roomBooking) return;
     if (roomBooking.date && isBeforeMinEquipmentBookingDate(roomBooking.date)) {
       toast.error(
-        `This room booking is on ${formatDate(roomBooking.date)}, which is within the 3-day advance equipment notice window (earliest: ${formatDate(minEqDate)}).`
+        `This room booking is on ${formatDate(roomBooking.date)}, which is within the 5-day advance equipment notice window (earliest: ${formatDate(minEqDate)}).`
       );
       return;
     }
@@ -793,7 +793,7 @@ const BookEquipmentPage = () => {
       update({ date: nextDateStr });
       setErrors((prev) => ({
         ...prev,
-        date: `Equipment must be booked at least 3 days in advance (earliest: ${formatDate(minEqDate)}).`,
+        date: `Equipment must be booked at least 5 days in advance (earliest: ${formatDate(minEqDate)}).`,
       }));
       return;
     }
@@ -841,9 +841,9 @@ const BookEquipmentPage = () => {
   const handleProceedToStep1 = () => {
     const step0Errors = {};
     if (!formData.date) {
-      step0Errors.date = 'Please select a booking date (at least 3 days in advance).';
+      step0Errors.date = 'Please select a booking date (at least 5 days in advance).';
     } else if (isBeforeMinEquipmentBookingDate(formData.date)) {
-      step0Errors.date = `Equipment must be booked at least 3 days in advance (earliest: ${formatDate(minEqDate)}).`;
+      step0Errors.date = `Equipment must be booked at least 5 days in advance (earliest: ${formatDate(minEqDate)}).`;
     }
     if (formData.items.length === 0) {
       step0Errors.items = 'Please select at least one equipment item.';
@@ -1197,7 +1197,7 @@ const BookEquipmentPage = () => {
             Book Equipment
           </h1>
           <p className="text-slate-400 text-xs sm:text-sm mt-1">
-            Reserve generators, projectors, extension cords, cameras, tripods & more — requires at least 3 days advance notice.
+            Reserve generators, projectors, extension cords, cameras, tripods & more — requires at least 5 days advance notice.
           </p>
         </div>
 
@@ -1335,7 +1335,7 @@ const BookEquipmentPage = () => {
                           Booking Date (Required) *
                         </label>
                         <p className="text-[11px] text-slate-400 mt-0.5">
-                          Minimum 3 days advance (earliest:{' '}
+                          Minimum 5 days advance (earliest:{' '}
                           <span className="text-amber-300 font-semibold">{formatDate(minEqDate)}</span>)
                           {formData.date && !errors.date ? (
                             <>
@@ -1698,7 +1698,7 @@ const BookEquipmentPage = () => {
                     </div>
                     <span>
                       Booking Date: <strong className="text-white">{formatDate(formData.date)}</strong>
-                      <span className="text-amber-200/75 text-xs ml-2">(3-day advance verified)</span>
+                      <span className="text-amber-200/75 text-xs ml-2">(5-day advance verified)</span>
                     </span>
                   </div>
                   <button
@@ -1868,7 +1868,7 @@ const BookEquipmentPage = () => {
                                   )}
                                   {!rb.meetsAdvanceRule && (
                                     <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-400/30">
-                                      Within 3-Day Window
+                                      Within 5-Day Window
                                     </span>
                                   )}
                                 </div>
@@ -2587,7 +2587,7 @@ const BookEquipmentPage = () => {
               <EmptyState
                 icon={WrenchScrewdriverIcon}
                 title="No equipment bookings found"
-                description="Click '+ New Booking' to reserve equipment (3 days in advance)."
+                description="Click '+ New Booking' to reserve equipment (5 days in advance)."
               />
             </div>
           ) : (
